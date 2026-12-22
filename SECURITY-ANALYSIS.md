@@ -702,12 +702,14 @@ run. ([#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617))
 
 ## December 22 source review for Pro entitlement launch ordering (#612)
 
-Reviewed commit `9f23b55902565f1722506a6da4ba8d9040f643d3` binds source snapshot
-`e09a70b8873a3b9afa24f7e4eb9f72c0580daade58320df3a1375421c55a372c`. Production
+Reviewed commit `4bb8f2c6479ce916cc7e02a70936c9343b737b18` binds source snapshot
+`00a978d53b4c0e19d70cff6a1ed20374a1a586e9c8442d19937b144a8d000912`. Production
 Swift changed only in `CodexBarIOS/CodexBarIOSApp.swift`, reordering the
-launch `.task` so `ProEntitlementStore.start()` completes before
-`removeWebsiteDataNoAccountUses()` runs. That file does not contain or touch
-any of the four accepted findings or their consumers, and no new credential,
-storage, or network boundary is introduced. This renewal is a source review,
-not a new CodeQL run. ([#612](https://github.com/hemsoft-dev/codexbar-ios/issues/612))
+launch `.task` so `ProEntitlement.start()` runs before
+`removeWebsiteDataNoAccountUses()` (with a bounded 15-second fallback so
+cleanup still runs once per launch if StoreKit stalls). That file does not
+contain or touch any of the four accepted findings or their consumers, and no
+new credential, storage, or network boundary is introduced. This renewal is a
+source review, not a new CodeQL run.
+([#612](https://github.com/hemsoft-dev/codexbar-ios/issues/612))
 
