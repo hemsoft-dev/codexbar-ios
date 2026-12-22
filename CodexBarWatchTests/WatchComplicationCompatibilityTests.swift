@@ -197,6 +197,7 @@ final class WatchComplicationCompatibilityTests: XCTestCase {
             ("openCodeZen.1", "OpenCode Go + Zen", .asset("WatchOpenCodeZenGlyph")),
             ("moonshot.1", "Moonshot (Kimi)", .asset("WatchMoonshotGlyph")),
             ("cursor.1", "Cursor", .asset("WatchCursorGlyph")),
+            ("museCode.1", "Muse Code", .symbol("music.note")),
             ("antigravityWeb.1", "Antigravity", .symbol("arrow.up.circle")),
         ]
         for (accountID, providerName, expected) in expectedByID {
@@ -211,6 +212,7 @@ final class WatchComplicationCompatibilityTests: XCTestCase {
         // Legacy/display-name fallback when providerID is nil and unknown fallback.
         XCTAssertEqual(WatchComplicationProviderBadge.resolve(providerID: nil, providerName: "Codex"), .asset("WatchCodexGlyph"))
         XCTAssertEqual(WatchComplicationProviderBadge.resolve(providerID: nil, providerName: "Claude"), .asset("WatchClaudeGlyph"))
+        XCTAssertEqual(WatchComplicationProviderBadge.resolve(providerID: nil, providerName: "Muse Code"), .symbol("music.note"))
         XCTAssertEqual(WatchComplicationProviderBadge.resolve(providerID: nil, providerName: "Unknown Provider"), .symbol("gauge"))
     }
 
@@ -262,16 +264,16 @@ final class WatchComplicationCompatibilityTests: XCTestCase {
             publicationSequence: 1
         )
         let context = WatchDashboardApplicationContext(try incoming.applicationContext())
-        let refreshTask = Task { @MainActor in
-            await store.handleBackgroundWatchConnectivityRefresh(
-                timeout: .seconds(2),
-                pollInterval: .milliseconds(10)
-            )
-        }
-        try await Task.sleep(for: .milliseconds(25))
-        store.receiveDelegateEvent(.userInfo(sequence: 0, applicationContext: context))
+        // Simulate WatchConnectivity finishing its nonisolated callback (hasPendingSessionContent == false)
+        // before the MainActor handoff task has started executing.
         hasPending = false
-        await refreshTask.value
+        store.enqueueDelegateEvent { sequence in
+            .userInfo(sequence: sequence, applicationContext: context)
+        }
+        await store.handleBackgroundWatchConnectivityRefresh(
+            timeout: .seconds(2),
+            pollInterval: .milliseconds(10)
+        )
 
         XCTAssertEqual(reloadCount, 1)
         let saved = try XCTUnwrap(complicationStore.load())

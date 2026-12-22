@@ -3,19 +3,29 @@ import WatchConnectivity
 
 @main
 struct CodexBarWatchApp: App {
+    @MainActor private static var sharedProductionStore: WatchDashboardStore?
+
     private let screenshotScene: WatchAppStoreScreenshotScene?
     @StateObject private var dashboardStore: WatchDashboardStore
 
     init() {
         let scene = WatchAppStoreScreenshotScene.current()
         screenshotScene = scene
-        // Activate WatchConnectivity at app launch so background complication refreshes run even when
-        // WindowGroup's foreground view is never mounted.
-        _dashboardStore = StateObject(
-            wrappedValue: WatchDashboardStore(
-                session: scene == nil && WCSession.isSupported() ? .default : nil
-            )
-        )
+        // Eagerly construct and activate WatchConnectivity during app launch so background complication
+        // wakes receive deliveries even when WindowGroup's foreground view is never mounted.
+        let store: WatchDashboardStore
+        if scene == nil {
+            if let existing = Self.sharedProductionStore {
+                store = existing
+            } else {
+                let created = WatchDashboardStore(session: WCSession.isSupported() ? .default : nil)
+                Self.sharedProductionStore = created
+                store = created
+            }
+        } else {
+            store = WatchDashboardStore(session: nil)
+        }
+        _dashboardStore = StateObject(wrappedValue: store)
     }
 
     var body: some Scene {

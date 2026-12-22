@@ -650,14 +650,17 @@ final class SurfaceProPublicationTests: XCTestCase {
 
         var contextPayloads: [[String: Any]] = []
         var complicationPayloads: [[String: Any]] = []
+        var complicationEligible = true
         let coordinator = PhoneWatchConnectivityCoordinator(
             session: nil,
             defaults: defaults,
             sendApplicationContext: { contextPayloads.append($0) },
-            sendComplicationUserInfo: { complicationPayloads.append($0) }
+            sendComplicationUserInfo: { complicationPayloads.append($0) },
+            canSendComplicationUserInfo: { complicationEligible }
         )
 
         let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let deadline = now.addingTimeInterval(86_400)
         let first = WatchDashboardSnapshot(
             generatedAt: now,
             refreshIntervalSeconds: 300,
@@ -677,7 +680,9 @@ final class SurfaceProPublicationTests: XCTestCase {
                         ),
                     ]
                 ),
-            ]
+            ],
+            proAccessEndsAt: deadline,
+            proAccessEffectiveAt: now
         )
 
         // Initial semantic publication sends both applicationContext and priority complication transfer.
@@ -695,7 +700,39 @@ final class SurfaceProPublicationTests: XCTestCase {
         XCTAssertEqual(contextPayloads.count, 2)
         XCTAssertEqual(complicationPayloads.count, 1)
 
-        // Semantic usage change triggers both applicationContext and priority complication transfer.
+        // Timestamp-only refresh (newer fetchedAt and proAccessEffectiveAt with identical usage and deadline)
+        // updates applicationContext without burning a finite priority complication transfer.
+        let timestampOnlyRefresh = WatchDashboardSnapshot(
+            generatedAt: now.addingTimeInterval(30),
+            refreshIntervalSeconds: 300,
+            accounts: [
+                WatchAccountSnapshot(
+                    id: "codex.primary",
+                    providerName: "ChatGPT / Codex",
+                    accountLabel: "Primary",
+                    fetchedAt: now.addingTimeInterval(30),
+                    metrics: [
+                        WatchMetricSnapshot(
+                            id: "codex.session",
+                            label: "5-hour",
+                            usedFraction: 0.40,
+                            remainingFraction: 0.60,
+                            exactValue: "40%",
+                            fetchedAt: now.addingTimeInterval(30)
+                        ),
+                    ]
+                ),
+            ],
+            proAccessEndsAt: deadline,
+            proAccessEffectiveAt: now.addingTimeInterval(30)
+        )
+        XCTAssertTrue(coordinator.publish(timestampOnlyRefresh, force: false))
+        XCTAssertEqual(contextPayloads.count, 3)
+        XCTAssertEqual(complicationPayloads.count, 1)
+
+        // When priority transfer is temporarily ineligible (e.g. complication disabled), a semantic usage change
+        // still updates applicationContext and retries priority delivery once eligibility returns.
+        complicationEligible = false
         let updated = WatchDashboardSnapshot(
             generatedAt: now.addingTimeInterval(60),
             refreshIntervalSeconds: 300,
@@ -715,11 +752,24 @@ final class SurfaceProPublicationTests: XCTestCase {
                         ),
                     ]
                 ),
-            ]
+            ],
+            proAccessEndsAt: deadline,
+            proAccessEffectiveAt: now.addingTimeInterval(60)
         )
         XCTAssertTrue(coordinator.publish(updated, force: false))
-        XCTAssertEqual(contextPayloads.count, 3)
+        XCTAssertEqual(contextPayloads.count, 4)
+        XCTAssertEqual(complicationPayloads.count, 1)
+
+        complicationEligible = true
+        XCTAssertTrue(coordinator.publish(updated, force: false))
+        XCTAssertEqual(contextPayloads.count, 4)
         XCTAssertEqual(complicationPayloads.count, 2)
+
+        // If the priority transfer fails asynchronously, a subsequent publish retries it even for an unchanged snapshot.
+        coordinator.handleComplicationTransferDidFinish(failed: true)
+        XCTAssertTrue(coordinator.publish(updated, force: false))
+        XCTAssertEqual(contextPayloads.count, 4)
+        XCTAssertEqual(complicationPayloads.count, 3)
     }
 
     private func expectBoth(

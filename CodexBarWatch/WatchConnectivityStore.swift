@@ -47,6 +47,12 @@ private final class WatchConnectivityEventSequencer: @unchecked Sendable {
     private let lock = NSLock()
     private var nextSequence: UInt64 = 0
 
+    var issuedEventCount: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return nextSequence
+    }
+
     func nextEvent(
         _ makeEvent: (UInt64) -> WatchConnectivityDelegateEvent
     ) -> WatchConnectivityDelegateEvent {
@@ -504,6 +510,22 @@ final class WatchDashboardStore: NSObject, ObservableObject {
         }
     }
 
+    private var hasUnprocessedDelegateEvents: Bool {
+        nextDelegateEventSequence != delegateEventSequencer.issuedEventCount
+            || !pendingDelegateEvents.isEmpty
+    }
+
+    /// Enqueues a sequenced delegate event synchronously (matching `WCSessionDelegate` callbacks)
+    /// so background refresh waits until the MainActor handoff finishes persisting the snapshot.
+    nonisolated func enqueueDelegateEvent(
+        _ makeEvent: (UInt64) -> WatchConnectivityDelegateEvent
+    ) {
+        let event = delegateEventSequencer.nextEvent(makeEvent)
+        Task { @MainActor [weak self] in
+            self?.receiveDelegateEvent(event)
+        }
+    }
+
     /// Keeps a watchOS background WatchConnectivity wake alive until session activation and pending
     /// complication/context transfers finish publishing to the shared complication store.
     func handleBackgroundWatchConnectivityRefresh(
@@ -527,13 +549,9 @@ final class WatchDashboardStore: NSObject, ObservableObject {
                 }
             }
             let activated = session == nil ? activationState == .activated : session?.activationState == .activated
-            let pending = hasPendingSessionContent() || !pendingDelegateEvents.isEmpty
+            let pending = hasPendingSessionContent() || hasUnprocessedDelegateEvents
             if activated, !pending {
-                // Allow any already-enqueued MainActor delegate task to finish before watchOS suspends.
-                await Task.yield()
-                if !hasPendingSessionContent(), pendingDelegateEvents.isEmpty {
-                    break
-                }
+                break
             }
             do {
                 try await clock.sleep(for: pollInterval)
@@ -542,7 +560,7 @@ final class WatchDashboardStore: NSObject, ObservableObject {
             }
         }
         Self.logger.info(
-            "Background WatchConnectivity refresh finished activated=\(self.activationState == .activated, privacy: .public) pendingContent=\(self.hasPendingSessionContent(), privacy: .public)"
+            "Background WatchConnectivity refresh finished activated=\(self.activationState == .activated, privacy: .public) pendingContent=\(self.hasPendingSessionContent(), privacy: .public) unprocessedEvents=\(self.hasUnprocessedDelegateEvents, privacy: .public)"
         )
     }
 
@@ -652,7 +670,7 @@ extension WatchDashboardStore: WCSessionDelegate {
         activationDidCompleteWith activationState: WCSessionActivationState,
         error: Error?
     ) {
-        let event = delegateEventSequencer.nextEvent { sequence in
+        enqueueDelegateEvent { sequence in
             WatchConnectivityDelegateEvent.activation(
                 sequence: sequence,
                 activationState: activationState,
@@ -663,23 +681,17 @@ extension WatchDashboardStore: WCSessionDelegate {
                 hadError: error != nil
             )
         }
-        Task { @MainActor [weak self] in
-            self?.receiveDelegateEvent(event)
-        }
     }
 
     nonisolated func session(
         _ session: WCSession,
         didReceiveApplicationContext applicationContext: [String: Any]
     ) {
-        let event = delegateEventSequencer.nextEvent { sequence in
+        enqueueDelegateEvent { sequence in
             WatchConnectivityDelegateEvent.applicationContext(
                 sequence: sequence,
                 applicationContext: WatchDashboardApplicationContext(applicationContext)
             )
-        }
-        Task { @MainActor [weak self] in
-            self?.receiveDelegateEvent(event)
         }
     }
 
@@ -687,26 +699,20 @@ extension WatchDashboardStore: WCSessionDelegate {
         _ session: WCSession,
         didReceiveUserInfo userInfo: [String: Any] = [:]
     ) {
-        let event = delegateEventSequencer.nextEvent { sequence in
+        enqueueDelegateEvent { sequence in
             WatchConnectivityDelegateEvent.userInfo(
                 sequence: sequence,
                 applicationContext: WatchDashboardApplicationContext(userInfo)
             )
         }
-        Task { @MainActor [weak self] in
-            self?.receiveDelegateEvent(event)
-        }
     }
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
-        let event = delegateEventSequencer.nextEvent { sequence in
+        enqueueDelegateEvent { sequence in
             WatchConnectivityDelegateEvent.reachability(
                 sequence: sequence,
                 isPhoneReachable: session.isReachable
             )
-        }
-        Task { @MainActor [weak self] in
-            self?.receiveDelegateEvent(event)
         }
     }
 
@@ -715,7 +721,7 @@ extension WatchDashboardStore: WCSessionDelegate {
         didFinish userInfoTransfer: WCSessionUserInfoTransfer,
         error: Error?
     ) {
-        let event = delegateEventSequencer.nextEvent { sequence in
+        enqueueDelegateEvent { sequence in
             WatchConnectivityDelegateEvent.userInfoTransferFinished(
                 sequence: sequence,
                 wasSnapshotRequest: WatchDashboardSnapshot.isSnapshotRequest(
@@ -728,9 +734,6 @@ extension WatchDashboardStore: WCSessionDelegate {
                             && WatchDashboardSnapshot.isSnapshotRequest($0.userInfo)
                     }
             )
-        }
-        Task { @MainActor [weak self] in
-            self?.receiveDelegateEvent(event)
         }
     }
 }

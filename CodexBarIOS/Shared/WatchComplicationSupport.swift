@@ -168,6 +168,7 @@ enum WatchComplicationProviderBadge: Equatable, Sendable {
         "openCodeZen": .asset("WatchOpenCodeZenGlyph"),
         "moonshot": .asset("WatchMoonshotGlyph"),
         "cursor": .asset("WatchCursorGlyph"),
+        "museCode": .symbol("music.note"),
         "antigravityWeb": .symbol("arrow.up.circle"),
     ]
 
@@ -184,6 +185,7 @@ enum WatchComplicationProviderBadge: Equatable, Sendable {
         ("moonshot", .asset("WatchMoonshotGlyph")),
         ("kimi", .asset("WatchMoonshotGlyph")),
         ("cursor", .asset("WatchCursorGlyph")),
+        ("muse code", .symbol("music.note")),
         ("antigravity", .symbol("arrow.up.circle")),
     ]
 

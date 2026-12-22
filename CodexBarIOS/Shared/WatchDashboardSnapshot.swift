@@ -434,6 +434,53 @@ public struct WatchDashboardSnapshot: Codable, Equatable, Sendable {
         )
     }
 
+    /// Canonical encoding excluding refresh timestamps (`generatedAt`, `proAccessEffectiveAt`,
+    /// account `fetchedAt`, and metric `fetchedAt`) so identical refreshes and timed-subscription
+    /// clock advances update `applicationContext` freshness without spending the finite daily
+    /// `transferCurrentComplicationUserInfo` budget.
+    public func complicationDisplayData() throws -> Data {
+        let normalizedAccounts = accounts.map { account in
+            WatchAccountSnapshot(
+                id: account.id,
+                legacyAccountIDs: account.legacyAccountIDs ?? [],
+                providerName: account.providerName,
+                accountLabel: account.accountLabel,
+                planIdentifier: account.planIdentifier,
+                planDisplayLabel: account.planDisplayLabel,
+                planAccessibilityLabel: account.planAccessibilityLabel,
+                statusText: account.statusText,
+                fetchedAt: .distantPast,
+                metrics: account.metrics.map { metric in
+                    WatchMetricSnapshot(
+                        id: metric.id,
+                        label: metric.label,
+                        scope: metric.scope,
+                        usedFraction: metric.usedFraction,
+                        remainingFraction: metric.remainingFraction,
+                        exactValue: metric.exactValue,
+                        severity: metric.severity,
+                        resetText: metric.resetText,
+                        resetsAt: metric.resetsAt,
+                        resetDisplayStyle: metric.resetDisplayStyle,
+                        fetchedAt: nil,
+                        visualizationStyle: metric.visualizationStyle
+                    )
+                }
+            )
+        }
+        return try Self.encoder.encode(
+            Self(
+                schemaVersion: schemaVersion,
+                generatedAt: .distantPast,
+                refreshIntervalSeconds: refreshIntervalSeconds,
+                accounts: normalizedAccounts,
+                isProLocked: isProLocked,
+                proAccessEndsAt: proAccessEndsAt,
+                proAccessEffectiveAt: nil
+            )
+        )
+    }
+
     public func isLocked(at date: Date) -> Bool {
         isProLocked || proAccessEndsAt.map { date >= $0 } == true
     }
