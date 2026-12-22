@@ -312,6 +312,126 @@ final class AntigravityAccountTests: XCTestCase {
         XCTAssertEqual(AntigravityGateDiagnostics.describe(url), "accounts.google.com/v3/signin/identifier")
         XCTAssertEqual(AntigravityGateDiagnostics.describe(nil), "none")
     }
+
+    @MainActor
+    func testLaunchSequenceStartsEntitlementBeforeWebsiteDataCleanup() async throws {
+        @MainActor
+        final class Recorder {
+            var events: [String] = []
+        }
+
+        let recorder = Recorder()
+        let gate = LaunchWebKitGate()
+        gate.hold()
+
+        let webKitReadTask = Task { @MainActor in
+            try await gate.waitUntilOpen()
+            recorder.events.append("webkit-read")
+        }
+
+        await CodexBarIOSApp.runLaunchSequence(
+            webKitGate: gate,
+            startEntitlement: {
+                recorder.events.append("entitlement-start-begin")
+                await Task.yield()
+                recorder.events.append("entitlement-start-end")
+            },
+            removeWebsiteData: {
+                recorder.events.append("website-data-cleanup")
+            }
+        )
+        try await webKitReadTask.value
+
+        XCTAssertEqual(recorder.events.prefix(2), ["entitlement-start-begin", "entitlement-start-end"])
+        XCTAssertTrue(recorder.events.contains("website-data-cleanup"))
+        XCTAssertTrue(recorder.events.contains("webkit-read"))
+    }
+
+    @MainActor
+    func testLaunchSequenceRunsWebsiteDataCleanupOnceWhenEntitlementStalls() async throws {
+        @MainActor
+        final class StallHarness {
+            var events: [String] = []
+            var releaseEntitlement: CheckedContinuation<Void, Never>?
+
+            func resumeEntitlement() {
+                releaseEntitlement?.resume()
+                releaseEntitlement = nil
+            }
+        }
+
+        let harness = StallHarness()
+        let gate = LaunchWebKitGate()
+        gate.hold()
+
+        let webKitReadTask = Task { @MainActor in
+            try await gate.waitUntilOpen()
+            harness.events.append("webkit-read")
+        }
+        let sequenceTask = Task { @MainActor in
+            await CodexBarIOSApp.runLaunchSequence(
+                cleanupDelayCap: .milliseconds(50),
+                webKitGate: gate,
+                startEntitlement: {
+                    harness.events.append("entitlement-start-begin")
+                    await withCheckedContinuation { continuation in
+                        harness.releaseEntitlement = continuation
+                    }
+                    harness.events.append("entitlement-start-end")
+                },
+                removeWebsiteData: {
+                    harness.events.append("website-data-cleanup")
+                }
+            )
+        }
+        defer {
+            gate.release()
+            harness.resumeEntitlement()
+            webKitReadTask.cancel()
+            sequenceTask.cancel()
+        }
+
+        for _ in 0..<40 {
+            if harness.events.contains("website-data-cleanup"), harness.events.contains("webkit-read") {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(harness.events.first, "entitlement-start-begin")
+        XCTAssertTrue(harness.events.contains("website-data-cleanup"), "stalled StoreKit read must not block launch cleanup")
+        XCTAssertTrue(harness.events.contains("webkit-read"), "stalled StoreKit read must release the launch WebKit gate")
+        XCTAssertFalse(harness.events.contains("entitlement-start-end"))
+        guard harness.events.contains("webkit-read") else { return }
+
+        harness.resumeEntitlement()
+        try await webKitReadTask.value
+        await sequenceTask.value
+
+        XCTAssertEqual(harness.events.filter { $0 == "website-data-cleanup" }.count, 1)
+        XCTAssertEqual(harness.events.last, "entitlement-start-end")
+    }
+
+    @MainActor
+    func testLaunchWebKitGateRespectsCancellationWhileHeld() async {
+        let gate = LaunchWebKitGate()
+        gate.hold()
+
+        let waitingTask = Task { @MainActor in
+            try await gate.waitUntilOpen()
+        }
+        await Task.yield()
+        waitingTask.cancel()
+
+        do {
+            try await waitingTask.value
+            XCTFail("expected CancellationError while gate is held")
+        } catch is CancellationError {
+            // Expected.
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
 }
 
 private struct RefusingSecretStore: SecretStore {

@@ -40,6 +40,11 @@ struct CodexBarIOSApp: App {
             _appUpdateController = StateObject(wrappedValue: fixtures.appUpdateController)
             _githubStatusPreferences = StateObject(wrappedValue: fixtures.statusPreferences)
             _githubStatusMonitor = StateObject(wrappedValue: fixtures.statusMonitor)
+            if fixtures.isNativeTestHost {
+                LaunchWebKitGate.shared.release()
+            } else {
+                LaunchWebKitGate.shared.hold()
+            }
             return
         }
         #endif
@@ -107,6 +112,7 @@ struct CodexBarIOSApp: App {
             ))
             _configurationStore = StateObject(wrappedValue: configurationStore)
             _historyStore = StateObject(wrappedValue: historyStore)
+            LaunchWebKitGate.shared.release()
             return
         }
         #endif
@@ -125,6 +131,7 @@ struct CodexBarIOSApp: App {
         _bootstrapCoordinator = StateObject(wrappedValue: OpenCodeZenBootstrapCoordinator(
             configurationStore: configurationStore
         ))
+        LaunchWebKitGate.shared.hold()
     }
 
     var body: some Scene {
@@ -134,17 +141,21 @@ struct CodexBarIOSApp: App {
                 .environment(\.originalPurchaserNotice, originalPurchaserNotice)
                 .preferredColorScheme(configurationStore.appAppearance.colorScheme)
                 .task {
-                    await removeRetiredGoogleWebsiteData()
-                    configurationStore.removeUnusedAntigravityWebsiteData()
                     #if DEBUG
                     if let fixtures = UITestFixtures.current {
                         guard !fixtures.isNativeTestHost else { return }
-                        await fixtures.entitlement.start()
+                        await Self.runLaunchSequence(
+                            startEntitlement: { await fixtures.entitlement.start() },
+                            removeWebsiteData: { await removeWebsiteDataNoAccountUses() }
+                        )
                         return
                     }
                     if screenshotConfiguration != nil { return }
                     #endif
-                    await proEntitlement.start()
+                    await Self.runLaunchSequence(
+                        startEntitlement: { await proEntitlement.start() },
+                        removeWebsiteData: { await removeWebsiteDataNoAccountUses() }
+                    )
                 }
                 .onChange(of: scenePhase) { _, phase in
                     guard phase == .active else { return }
@@ -335,6 +346,73 @@ private enum DebugUsageAlertMode {
     }
 }
 #endif
+
+extension CodexBarIOSApp {
+    /// Starts purchase entitlement loading before launch-time website-data cleanup and releases
+    /// `webKitGate` once entitlement startup finishes or `cleanupDelayCap` elapses, so neither
+    /// cleanup nor a cached-Pro Antigravity refresh starts WebKit before the first purchase read.
+    @MainActor
+    static func runLaunchSequence(
+        cleanupDelayCap: Duration = .seconds(15),
+        webKitGate: LaunchWebKitGate = .shared,
+        startEntitlement: @escaping @MainActor () async -> Void,
+        removeWebsiteData: @escaping @MainActor () async -> Void
+    ) async {
+        @MainActor
+        final class CleanupState {
+            var task: Task<Void, Never>?
+            var cancelled = false
+        }
+
+        let cleanupState = CleanupState()
+        let deadlineTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: cleanupDelayCap)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, !cleanupState.cancelled, cleanupState.task == nil else { return }
+            webKitGate.release()
+            cleanupState.task = Task { @MainActor in
+                await removeWebsiteData()
+            }
+        }
+
+        await withTaskCancellationHandler {
+            await startEntitlement()
+        } onCancel: {
+            deadlineTask.cancel()
+            Task { @MainActor in
+                cleanupState.cancelled = true
+                webKitGate.release()
+                cleanupState.task?.cancel()
+            }
+        }
+
+        deadlineTask.cancel()
+        webKitGate.release()
+        guard !Task.isCancelled else {
+            cleanupState.task?.cancel()
+            return
+        }
+
+        if let cleanupTask = cleanupState.task {
+            await withTaskCancellationHandler {
+                await cleanupTask.value
+            } onCancel: {
+                cleanupTask.cancel()
+            }
+        } else {
+            await removeWebsiteData()
+        }
+    }
+
+    @MainActor
+    fileprivate func removeWebsiteDataNoAccountUses() async {
+        await removeRetiredGoogleWebsiteData()
+        configurationStore.removeUnusedAntigravityWebsiteData()
+    }
+}
 
 /// Removes what the retired Gemini sign-in left in the shared website data store, once per installation.
 /// Antigravity (#601) signs in through per-account stores of its own, which this never opens.

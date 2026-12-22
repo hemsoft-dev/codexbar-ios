@@ -740,7 +740,7 @@ final class CodexCreditsPoolUITests: XCTestCase {
             let containingCollection = app.collectionViews.containing(.button, identifier: element.identifier).firstMatch
             if containingCollection.exists { container = containingCollection }
         }
-        for _ in 0..<12 {
+        for _ in 0..<20 {
             let bars = app.navigationBars.allElementsBoundByIndex.filter(\.isHittable).map(\.frame).filter {
                 $0.width <= container.frame.width + 1 && $0.intersects(container.frame)
             }
@@ -749,10 +749,10 @@ final class CodexCreditsPoolUITests: XCTestCase {
                                   height: max(0, container.frame.maxY - top)).insetBy(dx: 4, dy: 0)
             if element.exists && element.isHittable && viewport.contains(element.frame) { return }
             let upward = element.exists ? element.frame.midY > viewport.midY : !towardTop
-            // Drag about as far as the known element is from the viewport centre. Fixed quarter-screen
-            // drags could not cover the ~2,100 pt between large-text cards on iPhone in 12 attempts;
-            // short drags near the target still avoid overshooting it.
-            let distance = element.exists ? abs(element.frame.midY - viewport.midY) : container.frame.height * 0.25
+            // Drag about as far as the known element is from the viewport centre. When a target in a
+            // LazyVStack has not been materialized yet (element.exists == false), use full 45% drags
+            // so large-text (AX2) cards far down the dashboard on compact iPhones are still reached.
+            let distance = element.exists ? abs(element.frame.midY - viewport.midY) : container.frame.height * 0.45
             let span = min(0.45, max(0.1, distance / max(container.frame.height, 1)))
             let startY: CGFloat = upward ? 0.65 : 0.35
             let start = container.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
