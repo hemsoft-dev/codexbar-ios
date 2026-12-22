@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import CodexBarWatch
 
@@ -165,6 +167,247 @@ final class WatchComplicationCompatibilityTests: XCTestCase {
         XCTAssertEqual(resolver.resolve(snapshot: linkedSnapshot,
                                         selection: WatchComplicationSelection(accountID: "claude.legacy", metricID: "claude.session"),
                                         at: now).exactValue, "25%")
+    }
+
+    func testCircularComplicationResolvesDistinctProviderBadgesAcrossProviders() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let resolver = WatchComplicationResolver()
+        let codex = resolver.resolve(
+            snapshot: snapshot(accountID: "codex.abc123", providerName: "ChatGPT / Codex", metricID: "codex.session", fraction: 0.42, at: now),
+            selection: WatchComplicationSelection(accountID: "codex.abc123", metricID: "codex.session"),
+            at: now
+        )
+        let claude = resolver.resolve(
+            snapshot: snapshot(accountID: "claude.def456", providerName: "Claude", metricID: "claude.session", fraction: 0.78, at: now),
+            selection: WatchComplicationSelection(accountID: "claude.def456", metricID: "claude.session"),
+            at: now
+        )
+        XCTAssertEqual(codex.providerID, "codex")
+        XCTAssertEqual(claude.providerID, "claude")
+        XCTAssertEqual(codex.providerBadge, .asset("WatchCodexGlyph"))
+        XCTAssertEqual(claude.providerBadge, .asset("WatchClaudeGlyph"))
+        XCTAssertNotEqual(codex.providerBadge, claude.providerBadge)
+
+        let expectedByID: [(String, String, WatchComplicationProviderBadge)] = [
+            ("copilot.1", "GitHub Copilot", .asset("WatchCopilotGlyph")),
+            ("githubBilling.1", "GitHub Billing", .symbol("creditcard")),
+            ("grok.1", "Grok", .symbol("sparkle.magnifyingglass")),
+            ("xSubscription.1", "X Subscription", .symbol("x.square")),
+            ("openRouter.1", "OpenRouter", .asset("WatchOpenRouterGlyph")),
+            ("openCodeZen.1", "OpenCode Go + Zen", .asset("WatchOpenCodeZenGlyph")),
+            ("moonshot.1", "Moonshot (Kimi)", .asset("WatchMoonshotGlyph")),
+            ("cursor.1", "Cursor", .asset("WatchCursorGlyph")),
+            ("antigravityWeb.1", "Antigravity", .symbol("arrow.up.circle")),
+        ]
+        for (accountID, providerName, expected) in expectedByID {
+            let sample = resolver.resolve(
+                snapshot: snapshot(accountID: accountID, providerName: providerName, metricID: "m.1", fraction: 0.5, at: now),
+                selection: WatchComplicationSelection(accountID: accountID, metricID: "m.1"),
+                at: now
+            )
+            XCTAssertEqual(sample.providerBadge, expected, "Unexpected badge for \(accountID)")
+        }
+
+        // Legacy/display-name fallback when providerID is nil and unknown fallback.
+        XCTAssertEqual(WatchComplicationProviderBadge.resolve(providerID: nil, providerName: "Codex"), .asset("WatchCodexGlyph"))
+        XCTAssertEqual(WatchComplicationProviderBadge.resolve(providerID: nil, providerName: "Claude"), .asset("WatchClaudeGlyph"))
+        XCTAssertEqual(WatchComplicationProviderBadge.resolve(providerID: nil, providerName: "Unknown Provider"), .symbol("gauge"))
+    }
+
+    @MainActor
+    func testUserInfoDeliveryAndBackgroundRefreshUpdateComplicationsWithoutTap() async throws {
+        let suiteName = "WatchComplicationBackgroundTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let clockDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: clockDirectory) }
+
+        let complicationStore = WatchComplicationSnapshotStore(
+            defaults: defaults,
+            accessClock: WatchAccessClockStore(directory: clockDirectory)
+        )
+        var reloadCount = 0
+        var hasPending = true
+        let store = WatchDashboardStore(
+            defaults: defaults,
+            complicationStore: complicationStore,
+            reloadComplications: { reloadCount += 1 },
+            session: nil,
+            initialActivationState: .activated,
+            hasPendingSessionContent: { hasPending }
+        )
+
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let incoming = WatchDashboardSnapshot(
+            generatedAt: now,
+            refreshIntervalSeconds: 300,
+            accounts: [
+                WatchAccountSnapshot(
+                    id: "claude.personal",
+                    providerName: "Claude",
+                    accountLabel: "Personal",
+                    fetchedAt: now,
+                    metrics: [
+                        WatchMetricSnapshot(
+                            id: "claude.session",
+                            label: "5-hour",
+                            usedFraction: 0.64,
+                            remainingFraction: 0.36,
+                            exactValue: "64%"
+                        ),
+                    ]
+                ),
+            ],
+            publicationSequence: 1
+        )
+        let context = WatchDashboardApplicationContext(try incoming.applicationContext())
+        let refreshTask = Task { @MainActor in
+            await store.handleBackgroundWatchConnectivityRefresh(
+                timeout: .seconds(2),
+                pollInterval: .milliseconds(10)
+            )
+        }
+        try await Task.sleep(for: .milliseconds(25))
+        store.receiveDelegateEvent(.userInfo(sequence: 0, applicationContext: context))
+        hasPending = false
+        await refreshTask.value
+
+        XCTAssertEqual(reloadCount, 1)
+        let saved = try XCTUnwrap(complicationStore.load())
+        let sample = WatchComplicationResolver().resolve(
+            snapshot: saved,
+            selection: WatchComplicationSelection(accountID: "claude.personal", metricID: "claude.session"),
+            at: now
+        )
+        XCTAssertEqual(sample.exactValue, "64%")
+        XCTAssertEqual(sample.providerBadge, .asset("WatchClaudeGlyph"))
+    }
+
+    @MainActor
+    func testCircularComplicationRendersDistinctProviderVisualsAndStates() throws {
+        let plugInsURL = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+        let widgetBundle = try XCTUnwrap(
+            Bundle(url: plugInsURL.appendingPathComponent("CodexBarWatchWidget.appex"))
+        )
+        XCTAssertNotNil(UIImage(named: "WatchCodexGlyph", in: widgetBundle, with: nil))
+        XCTAssertNotNil(UIImage(named: "WatchClaudeGlyph", in: widgetBundle, with: nil))
+
+        let codexSame = WatchComplicationSample(
+            availability: .value, providerName: "ChatGPT / Codex", accountLabel: "Primary",
+            metricLabel: "5-hour", exactValue: "42%", usedFraction: 0.42, severity: .normal,
+            resetText: nil, freshnessText: "Updated now", isStale: false, providerID: "codex"
+        )
+        let claudeSame = WatchComplicationSample(
+            availability: .value, providerName: "Claude", accountLabel: "Primary",
+            metricLabel: "5-hour", exactValue: "42%", usedFraction: 0.42, severity: .normal,
+            resetText: nil, freshnessText: "Updated now", isStale: false, providerID: "claude"
+        )
+        let codexStale = WatchComplicationSample(
+            availability: .value, providerName: "ChatGPT / Codex", accountLabel: "Primary",
+            metricLabel: "5-hour", exactValue: "42%", usedFraction: 0.42, severity: .normal,
+            resetText: nil, freshnessText: "Updated 2h ago", isStale: true, providerID: "codex"
+        )
+        let codexPNG = try renderCircularPNG(codexSame, bundle: widgetBundle)
+        let claudePNG = try renderCircularPNG(claudeSame, bundle: widgetBundle)
+        let stalePNG = try renderCircularPNG(codexStale, bundle: widgetBundle)
+        XCTAssertNotEqual(codexPNG, claudePNG, "Codex and Claude circular complications with the same value must render distinctly")
+        XCTAssertNotEqual(codexPNG, stalePNG, "Stale circular complication must render distinctly from fresh")
+
+        let captureDirPath = ProcessInfo.processInfo.environment["CODEXBAR_WATCH_COMPLICATION_CAPTURE_DIR"]
+        guard let captureDirPath, !captureDirPath.isEmpty else { return }
+        let captureDir = URL(fileURLWithPath: captureDirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: captureDir, withIntermediateDirectories: true)
+
+        let claudeWarn = WatchComplicationSample(
+            availability: .value, providerName: "Claude", accountLabel: "Primary",
+            metricLabel: "5-hour", exactValue: "78%", usedFraction: 0.78, severity: .warning,
+            resetText: nil, freshnessText: "Updated now", isStale: false, providerID: "claude"
+        )
+        let copilot = WatchComplicationSample(
+            availability: .value, providerName: "GitHub Copilot", accountLabel: "Work",
+            metricLabel: "Monthly", exactValue: "35%", usedFraction: 0.35, severity: .normal,
+            resetText: nil, freshnessText: "Updated now", isStale: false, providerID: "copilot"
+        )
+        let cursorNumeric = WatchComplicationSample(
+            availability: .value, providerName: "Cursor", accountLabel: "Team",
+            metricLabel: "Spend", exactValue: "$12", usedFraction: nil, severity: .normal,
+            resetText: nil, freshnessText: "Updated now", isStale: false, providerID: "cursor"
+        )
+        let comparisonView = VStack(spacing: 14) {
+            Text("Circular Complications (watchOS Simulator)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+            renderRow(title: "Full Color", samples: [codexSame, claudeWarn, copilot, cursorNumeric], bundle: widgetBundle, tintColor: nil, dimmed: false)
+            renderRow(title: "Tinted", samples: [codexSame, claudeWarn, copilot, cursorNumeric], bundle: widgetBundle, tintColor: .cyan, dimmed: false)
+            renderRow(title: "Always-On", samples: [codexSame, claudeWarn, copilot, cursorNumeric], bundle: widgetBundle, tintColor: nil, dimmed: true)
+        }
+        .padding(16)
+        .background(Color.black)
+        .environment(\.colorScheme, .dark)
+        try renderViewPNG(comparisonView).write(to: captureDir.appendingPathComponent("watch-circular-providers-modes.png"))
+
+        let statesView = VStack(spacing: 14) {
+            Text("Circular Complication States (watchOS Simulator)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+            renderRow(title: "Fresh / Stale", samples: [codexSame, claudeWarn, codexStale, cursorNumeric], bundle: widgetBundle, tintColor: nil, dimmed: false)
+            renderRow(title: "System States", samples: [.locked, .empty, .unavailable], bundle: widgetBundle, tintColor: nil, dimmed: false)
+        }
+        .padding(16)
+        .background(Color.black)
+        .environment(\.colorScheme, .dark)
+        try renderViewPNG(statesView).write(to: captureDir.appendingPathComponent("watch-circular-states.png"))
+    }
+
+    @MainActor
+    private func renderRow(
+        title: String,
+        samples: [WatchComplicationSample],
+        bundle: Bundle,
+        tintColor: Color?,
+        dimmed: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(0.12))
+                        WatchCircularComplication(sample: sample, assetBundle: bundle)
+                            .padding(3)
+                            .environment(\.isLuminanceReduced, dimmed)
+                            .environment(\.widgetRenderingMode, tintColor == nil ? .fullColor : .accented)
+                    }
+                    .frame(width: 50, height: 50)
+                    .tint(tintColor)
+                    .foregroundStyle(tintColor ?? .primary)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func renderCircularPNG(_ sample: WatchComplicationSample, bundle: Bundle) throws -> Data {
+        let view = ZStack {
+            Color.black
+            WatchCircularComplication(sample: sample, assetBundle: bundle)
+                .padding(3)
+        }
+        .frame(width: 50, height: 50)
+        .environment(\.colorScheme, .dark)
+        return try renderViewPNG(view)
+    }
+
+    @MainActor
+    private func renderViewPNG<V: View>(_ view: V) throws -> Data {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 3.0
+        let image = try XCTUnwrap(renderer.uiImage)
+        return try XCTUnwrap(image.pngData())
     }
 
     private func snapshot(

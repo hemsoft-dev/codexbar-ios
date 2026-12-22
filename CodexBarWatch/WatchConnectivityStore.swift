@@ -16,6 +16,10 @@ enum WatchConnectivityDelegateEvent: Sendable {
         sequence: UInt64,
         applicationContext: WatchDashboardApplicationContext
     )
+    case userInfo(
+        sequence: UInt64,
+        applicationContext: WatchDashboardApplicationContext
+    )
     case reachability(sequence: UInt64, isPhoneReachable: Bool)
     case userInfoTransferFinished(
         sequence: UInt64,
@@ -28,6 +32,7 @@ enum WatchConnectivityDelegateEvent: Sendable {
         switch self {
         case let .activation(sequence, _, _, _, _),
              let .applicationContext(sequence, _),
+             let .userInfo(sequence, _),
              let .reachability(sequence, _),
              let .userInfoTransferFinished(sequence, _, _, _):
             sequence
@@ -172,6 +177,7 @@ final class WatchDashboardStore: NSObject, ObservableObject {
     private let requestSnapshot: SequencedSnapshotRequester?
     private let queueSnapshotRequest: ((UInt64?) -> Void)?
     private let hasOutstandingSnapshotRequest: OutstandingSnapshotRequestProvider
+    private let hasPendingSessionContent: () -> Bool
     private let requestCoalescingDelay: Duration
     private let accessTiming: WatchAccessTiming
     private var orderingRecoverySignatures: [WatchOrderingRecoverySignature] = []
@@ -200,12 +206,14 @@ final class WatchDashboardStore: NSObject, ObservableObject {
         initialActivationState: WCSessionActivationState? = nil,
         requestCoalescingDelay: Duration = .milliseconds(100),
         accessTiming: WatchAccessTiming? = nil,
-        requestSnapshotAfterSequence: SequencedSnapshotRequester? = nil
+        requestSnapshotAfterSequence: SequencedSnapshotRequester? = nil,
+        hasPendingSessionContent: (() -> Bool)? = nil
     ) {
         self.defaults = defaults
         self.complicationStore = complicationStore
         self.reloadComplications = reloadComplications
         self.session = session
+        self.hasPendingSessionContent = hasPendingSessionContent ?? { session?.hasContentPending ?? false }
         self.requestCoalescingDelay = requestCoalescingDelay
         self.accessTiming = accessTiming ?? .live
         if let hasOutstandingSnapshotRequest {
@@ -477,6 +485,8 @@ final class WatchDashboardStore: NSObject, ObservableObject {
                 )
             case let .applicationContext(_, applicationContext):
                 receive(applicationContext)
+            case let .userInfo(_, applicationContext):
+                receive(applicationContext)
             case let .reachability(_, isPhoneReachable):
                 updateReachability(isPhoneReachable)
             case let .userInfoTransferFinished(
@@ -492,6 +502,48 @@ final class WatchDashboardStore: NSObject, ObservableObject {
                 )
             }
         }
+    }
+
+    /// Keeps a watchOS background WatchConnectivity wake alive until session activation and pending
+    /// complication/context transfers finish publishing to the shared complication store.
+    func handleBackgroundWatchConnectivityRefresh(
+        timeout: Duration = .seconds(8),
+        pollInterval: Duration = .milliseconds(50)
+    ) async {
+        if let session {
+            session.delegate = self
+            if session.activationState != .activated {
+                session.activate()
+            }
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if let session, !session.receivedApplicationContext.isEmpty {
+                let context = WatchDashboardApplicationContext(session.receivedApplicationContext)
+                if let decoded = try? context.decode(),
+                   sourceSnapshot.map({ decoded.isNewer(than: $0) }) ?? true {
+                    receive(context)
+                }
+            }
+            let activated = session == nil ? activationState == .activated : session?.activationState == .activated
+            let pending = hasPendingSessionContent() || !pendingDelegateEvents.isEmpty
+            if activated, !pending {
+                // Allow any already-enqueued MainActor delegate task to finish before watchOS suspends.
+                await Task.yield()
+                if !hasPendingSessionContent(), pendingDelegateEvents.isEmpty {
+                    break
+                }
+            }
+            do {
+                try await clock.sleep(for: pollInterval)
+            } catch {
+                break
+            }
+        }
+        Self.logger.info(
+            "Background WatchConnectivity refresh finished activated=\(self.activationState == .activated, privacy: .public) pendingContent=\(self.hasPendingSessionContent(), privacy: .public)"
+        )
     }
 
     func scheduleCurrentSnapshotRequest() {
@@ -624,6 +676,21 @@ extension WatchDashboardStore: WCSessionDelegate {
             WatchConnectivityDelegateEvent.applicationContext(
                 sequence: sequence,
                 applicationContext: WatchDashboardApplicationContext(applicationContext)
+            )
+        }
+        Task { @MainActor [weak self] in
+            self?.receiveDelegateEvent(event)
+        }
+    }
+
+    nonisolated func session(
+        _ session: WCSession,
+        didReceiveUserInfo userInfo: [String: Any] = [:]
+    ) {
+        let event = delegateEventSequencer.nextEvent { sequence in
+            WatchConnectivityDelegateEvent.userInfo(
+                sequence: sequence,
+                applicationContext: WatchDashboardApplicationContext(userInfo)
             )
         }
         Task { @MainActor [weak self] in

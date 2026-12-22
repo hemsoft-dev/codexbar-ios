@@ -6,7 +6,22 @@ building, testing, or releasing the app.
 
 ## 2.2.0 - Unreleased
 
+### Added
+
+- Circular Apple Watch complications now display the provider's icon inside the
+  open circular gauge (and above non-gauge values) so multiple providers on the
+  same watch face, such as Codex and Claude, can be told apart at a glance in
+  full-color, tinted, and always-on modes.
+  ([#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617))
+
 ### Fixed
+
+- Apple Watch complications now receive refreshed usage snapshots from the
+  paired iPhone in the background without requiring a tap to open the Watch
+  app: the Watch app activates WatchConnectivity in its app initializer and
+  handles background WatchConnectivity wakes, and the iPhone sends priority
+  complication updates when usage changes.
+  ([#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617))
 
 - Antigravity refreshes now open Google's updated Usage settings screen
   (`settingsScreen=Usage`) instead of the Models screen, restoring usage reads

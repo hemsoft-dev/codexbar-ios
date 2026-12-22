@@ -641,6 +641,87 @@ final class SurfaceProPublicationTests: XCTestCase {
         XCTAssertEqual(shared.load()?.proAccessEndsAt, deadline)
     }
 
+    @MainActor
+    func testPhoneWatchCoordinatorSendsPriorityComplicationTransferOnlyOnSemanticChange() throws {
+        let suiteName = "PhoneWatchComplicationTransferTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var contextPayloads: [[String: Any]] = []
+        var complicationPayloads: [[String: Any]] = []
+        let coordinator = PhoneWatchConnectivityCoordinator(
+            session: nil,
+            defaults: defaults,
+            sendApplicationContext: { contextPayloads.append($0) },
+            sendComplicationUserInfo: { complicationPayloads.append($0) }
+        )
+
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let first = WatchDashboardSnapshot(
+            generatedAt: now,
+            refreshIntervalSeconds: 300,
+            accounts: [
+                WatchAccountSnapshot(
+                    id: "codex.primary",
+                    providerName: "ChatGPT / Codex",
+                    accountLabel: "Primary",
+                    fetchedAt: now,
+                    metrics: [
+                        WatchMetricSnapshot(
+                            id: "codex.session",
+                            label: "5-hour",
+                            usedFraction: 0.40,
+                            remainingFraction: 0.60,
+                            exactValue: "40%"
+                        ),
+                    ]
+                ),
+            ]
+        )
+
+        // Initial semantic publication sends both applicationContext and priority complication transfer.
+        XCTAssertTrue(coordinator.publish(first, force: false))
+        XCTAssertEqual(contextPayloads.count, 1)
+        XCTAssertEqual(complicationPayloads.count, 1)
+
+        // Unchanged non-forced publication is deduplicated completely.
+        XCTAssertFalse(coordinator.publish(first, force: false))
+        XCTAssertEqual(contextPayloads.count, 1)
+        XCTAssertEqual(complicationPayloads.count, 1)
+
+        // Forced republish with identical semantic data updates applicationContext without burning a complication transfer.
+        XCTAssertTrue(coordinator.publish(first, force: true))
+        XCTAssertEqual(contextPayloads.count, 2)
+        XCTAssertEqual(complicationPayloads.count, 1)
+
+        // Semantic usage change triggers both applicationContext and priority complication transfer.
+        let updated = WatchDashboardSnapshot(
+            generatedAt: now.addingTimeInterval(60),
+            refreshIntervalSeconds: 300,
+            accounts: [
+                WatchAccountSnapshot(
+                    id: "codex.primary",
+                    providerName: "ChatGPT / Codex",
+                    accountLabel: "Primary",
+                    fetchedAt: now.addingTimeInterval(60),
+                    metrics: [
+                        WatchMetricSnapshot(
+                            id: "codex.session",
+                            label: "5-hour",
+                            usedFraction: 0.55,
+                            remainingFraction: 0.45,
+                            exactValue: "55%"
+                        ),
+                    ]
+                ),
+            ]
+        )
+        XCTAssertTrue(coordinator.publish(updated, force: false))
+        XCTAssertEqual(contextPayloads.count, 3)
+        XCTAssertEqual(complicationPayloads.count, 2)
+    }
+
     private func expectBoth(
         _ fixture: SurfaceProPublicationFixture, locked: Bool, deadline: Date?,
         action: () async -> Void

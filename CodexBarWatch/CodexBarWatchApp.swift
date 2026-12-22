@@ -1,8 +1,22 @@
 import SwiftUI
+import WatchConnectivity
 
 @main
 struct CodexBarWatchApp: App {
-    private let screenshotScene = WatchAppStoreScreenshotScene.current()
+    private let screenshotScene: WatchAppStoreScreenshotScene?
+    @StateObject private var dashboardStore: WatchDashboardStore
+
+    init() {
+        let scene = WatchAppStoreScreenshotScene.current()
+        screenshotScene = scene
+        // Activate WatchConnectivity at app launch so background complication refreshes run even when
+        // WindowGroup's foreground view is never mounted.
+        _dashboardStore = StateObject(
+            wrappedValue: WatchDashboardStore(
+                session: scene == nil && WCSession.isSupported() ? .default : nil
+            )
+        )
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -16,14 +30,18 @@ struct CodexBarWatchApp: App {
                         screenshotScene.markReady()
                     }
             } else {
-                ProductionWatchDashboardRoot()
+                ProductionWatchDashboardRoot(dashboardStore: dashboardStore)
             }
+        }
+        .backgroundTask(.watchConnectivity) {
+            guard screenshotScene == nil else { return }
+            await dashboardStore.handleBackgroundWatchConnectivityRefresh()
         }
     }
 }
 
 private struct ProductionWatchDashboardRoot: View {
-    @StateObject private var dashboardStore = WatchDashboardStore()
+    @ObservedObject var dashboardStore: WatchDashboardStore
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {

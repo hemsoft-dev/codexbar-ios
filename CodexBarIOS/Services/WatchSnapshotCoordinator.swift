@@ -491,6 +491,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
     private var latestSnapshot: WatchDashboardSnapshot?
     private let publicationStore: PhoneWatchPublicationStore
     private let sendApplicationContext: (([String: Any]) throws -> Void)?
+    private let sendComplicationUserInfo: (([String: Any]) -> Void)?
 
     var retainedSnapshot: WatchDashboardSnapshot? { publicationStore.snapshot }
 
@@ -498,6 +499,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
         session: WCSession? = WCSession.isSupported() ? .default : nil,
         defaults: UserDefaults = .standard,
         sendApplicationContext: (([String: Any]) throws -> Void)? = nil,
+        sendComplicationUserInfo: (([String: Any]) -> Void)? = nil,
         initialApplicationContext: [String: Any]? = nil
     ) {
         self.session = session
@@ -505,6 +507,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
             defaults: defaults, initialApplicationContext: initialApplicationContext ?? session?.applicationContext
         )
         self.sendApplicationContext = sendApplicationContext
+        self.sendComplicationUserInfo = sendComplicationUserInfo
         super.init()
     }
 
@@ -587,7 +590,8 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
         do {
             let ordered = try publicationStore.record(snapshot)
             latestSnapshot = ordered
-            guard try deduplicator.shouldSend(ordered, force: force) else { return false }
+            let semanticChanged = try deduplicator.shouldSend(ordered, force: false)
+            guard semanticChanged || force else { return false }
             let context = try ordered.applicationContext()
             if let sendApplicationContext {
                 try sendApplicationContext(context)
@@ -595,6 +599,9 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
                 try session.updateApplicationContext(context)
             } else {
                 return false
+            }
+            if semanticChanged {
+                deliverComplicationUpdateIfEligible(context)
             }
             try deduplicator.recordSent(ordered)
             return true
@@ -604,6 +611,33 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
             )
             return false
         }
+    }
+
+    /// Sends a priority complication transfer when semantic usage changed so watchOS wakes the Watch
+    /// app in the background to reload complications without waiting for a tap. Forced republishes of
+    /// unchanged data keep using `updateApplicationContext` so the daily complication transfer budget
+    /// is preserved.
+    private func deliverComplicationUpdateIfEligible(_ context: [String: Any]) {
+        if let sendComplicationUserInfo {
+            sendComplicationUserInfo(context)
+            return
+        }
+        guard let session,
+              session.activationState == .activated,
+              session.isPaired,
+              session.isWatchAppInstalled,
+              session.isComplicationEnabled,
+              session.remainingComplicationUserInfoTransfers > 0
+        else {
+            return
+        }
+        for transfer in session.outstandingUserInfoTransfers where transfer.isCurrentComplicationInfo {
+            transfer.cancel()
+        }
+        _ = session.transferCurrentComplicationUserInfo(context)
+        phoneWatchConnectivityLogger.info(
+            "Queued priority complication update remainingTransfers=\(session.remainingComplicationUserInfoTransfers, privacy: .public)"
+        )
     }
 }
 
