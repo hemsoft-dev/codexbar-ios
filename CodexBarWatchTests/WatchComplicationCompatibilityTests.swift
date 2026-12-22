@@ -302,8 +302,8 @@ final class WatchComplicationCompatibilityTests: XCTestCase {
             pollInterval: .milliseconds(10)
         )
         XCTAssertEqual(reloadCount, 1)
+        XCTAssertEqual(store.snapshot?.publicationSequence, 1)
         XCTAssertNil(store.decodingError)
-        XCTAssertFalse(store.hasQueuedSnapshotRequest)
     }
 
     @MainActor

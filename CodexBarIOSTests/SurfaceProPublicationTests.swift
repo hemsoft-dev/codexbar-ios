@@ -665,31 +665,43 @@ final class SurfaceProPublicationTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let deadline = now.addingTimeInterval(86_400)
         let resetsAt = now.addingTimeInterval(7_200)
-        let first = WatchDashboardSnapshot(
-            generatedAt: now,
-            refreshIntervalSeconds: 300,
-            accounts: [
-                WatchAccountSnapshot(
-                    id: "codex.primary",
-                    providerName: "ChatGPT / Codex",
-                    accountLabel: "Primary",
-                    fetchedAt: now,
-                    metrics: [
-                        WatchMetricSnapshot(
-                            id: "codex.session",
-                            label: "5-hour",
-                            usedFraction: 0.40,
-                            remainingFraction: 0.60,
-                            exactValue: "40%",
-                            resetText: "Resets in 2h 0m",
-                            resetsAt: resetsAt
-                        ),
-                    ]
-                ),
-            ],
-            proAccessEndsAt: deadline,
-            proAccessEffectiveAt: now
-        )
+        func snapshot(
+            at offset: TimeInterval,
+            used: Double,
+            resetText: String,
+            resetsAt: Date = resetsAt,
+            metricFetchedAt: Date? = nil
+        ) -> WatchDashboardSnapshot {
+            let timestamp = now.addingTimeInterval(offset)
+            return WatchDashboardSnapshot(
+                generatedAt: timestamp,
+                refreshIntervalSeconds: 300,
+                accounts: [
+                    WatchAccountSnapshot(
+                        id: "codex.primary",
+                        providerName: "ChatGPT / Codex",
+                        accountLabel: "Primary",
+                        fetchedAt: timestamp,
+                        metrics: [
+                            WatchMetricSnapshot(
+                                id: "codex.session",
+                                label: "5-hour",
+                                usedFraction: used,
+                                remainingFraction: 1 - used,
+                                exactValue: "\(Int(used * 100))%",
+                                resetText: resetText,
+                                resetsAt: resetsAt,
+                                fetchedAt: metricFetchedAt
+                            ),
+                        ]
+                    ),
+                ],
+                proAccessEndsAt: deadline,
+                proAccessEffectiveAt: timestamp
+            )
+        }
+
+        let first = snapshot(at: 0, used: 0.40, resetText: "Resets in 2h 0m")
 
         // Initial semantic publication sends both applicationContext and priority complication transfer.
         XCTAssertTrue(coordinator.publish(first, force: false))
@@ -699,77 +711,27 @@ final class SurfaceProPublicationTests: XCTestCase {
             WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[0]).publicationSequence
         )
 
-        // Unchanged non-forced publication is deduplicated completely.
+        // Unchanged non-forced publication is deduplicated completely; forced updates context only.
         XCTAssertFalse(coordinator.publish(first, force: false))
-        XCTAssertEqual(contextPayloads.count, 1)
-        XCTAssertEqual(complicationPayloads.count, 1)
-
-        // Forced republish with identical semantic data updates applicationContext without burning a complication transfer.
         XCTAssertTrue(coordinator.publish(first, force: true))
         XCTAssertEqual(contextPayloads.count, 2)
         XCTAssertEqual(complicationPayloads.count, 1)
 
-        // Timestamp-only and estimated reset-time jitter refreshes (newer fetchedAt, proAccessEffectiveAt,
-        // regenerated resetText, and drifted estimated resetsAt with unchanged usage) update applicationContext
-        // without burning a priority transfer.
-        let timestampOnlyRefresh = WatchDashboardSnapshot(
-            generatedAt: now.addingTimeInterval(60),
-            refreshIntervalSeconds: 300,
-            accounts: [
-                WatchAccountSnapshot(
-                    id: "codex.primary",
-                    providerName: "ChatGPT / Codex",
-                    accountLabel: "Primary",
-                    fetchedAt: now.addingTimeInterval(60),
-                    metrics: [
-                        WatchMetricSnapshot(
-                            id: "codex.session",
-                            label: "5-hour",
-                            usedFraction: 0.40,
-                            remainingFraction: 0.60,
-                            exactValue: "40%",
-                            resetText: "Resets in 1h 59m",
-                            resetsAt: resetsAt.addingTimeInterval(23),
-                            fetchedAt: now.addingTimeInterval(60)
-                        ),
-                    ]
-                ),
-            ],
-            proAccessEndsAt: deadline,
-            proAccessEffectiveAt: now.addingTimeInterval(60)
+        // Timestamp-only and estimated reset-time jitter refreshes update applicationContext without burning budget.
+        let timestampOnlyRefresh = snapshot(
+            at: 60,
+            used: 0.40,
+            resetText: "Resets in 1h 59m",
+            resetsAt: resetsAt.addingTimeInterval(23),
+            metricFetchedAt: now.addingTimeInterval(60)
         )
         XCTAssertTrue(coordinator.publish(timestampOnlyRefresh, force: false))
         XCTAssertEqual(contextPayloads.count, 3)
         XCTAssertEqual(complicationPayloads.count, 1)
 
-        // When priority transfer is temporarily ineligible (e.g. complication disabled), a semantic usage change
-        // still updates applicationContext and retries priority delivery once eligibility returns.
+        // Temporarily ineligible priority transfer updates applicationContext and retries once eligible.
         complicationEligible = false
-        let updated = WatchDashboardSnapshot(
-            generatedAt: now.addingTimeInterval(120),
-            refreshIntervalSeconds: 300,
-            accounts: [
-                WatchAccountSnapshot(
-                    id: "codex.primary",
-                    providerName: "ChatGPT / Codex",
-                    accountLabel: "Primary",
-                    fetchedAt: now.addingTimeInterval(120),
-                    metrics: [
-                        WatchMetricSnapshot(
-                            id: "codex.session",
-                            label: "5-hour",
-                            usedFraction: 0.55,
-                            remainingFraction: 0.45,
-                            exactValue: "55%",
-                            resetText: "Resets in 1h 58m",
-                            resetsAt: resetsAt
-                        ),
-                    ]
-                ),
-            ],
-            proAccessEndsAt: deadline,
-            proAccessEffectiveAt: now.addingTimeInterval(120)
-        )
+        let updated = snapshot(at: 120, used: 0.55, resetText: "Resets in 1h 58m")
         XCTAssertTrue(coordinator.publish(updated, force: false))
         XCTAssertEqual(contextPayloads.count, 4)
         XCTAssertEqual(complicationPayloads.count, 1)
@@ -782,8 +744,7 @@ final class SurfaceProPublicationTests: XCTestCase {
             WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[1]).publicationSequence
         )
 
-        // If the latest priority transfer fails asynchronously, an older transfer's delayed success must NOT
-        // cancel the scheduled bounded retry, and a second failure for the same payload must not loop.
+        // Async failure schedules one bounded retry; an older transfer's success must not cancel it.
         coordinator.handleComplicationTransferDidFinish(sequence: secondSequence, failed: true)
         coordinator.handleComplicationTransferDidFinish(sequence: firstSequence, failed: false)
         for _ in 0..<20 where complicationPayloads.count < 3 {
@@ -795,69 +756,20 @@ final class SurfaceProPublicationTests: XCTestCase {
             WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[2]).publicationSequence
         )
 
+        // A second failure stops retrying and unchanged polls do not bypass the retry cap.
         coordinator.handleComplicationTransferDidFinish(sequence: thirdSequence, failed: true)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(complicationPayloads.count, 3, "a second failure for the same payload must not loop")
-        // Unchanged subsequent polls after the bounded retry failed must also not keep burning budget.
-        let unchangedAfterFailedRetry = WatchDashboardSnapshot(
-            generatedAt: now.addingTimeInterval(150),
-            refreshIntervalSeconds: 300,
-            accounts: [
-                WatchAccountSnapshot(
-                    id: "codex.primary",
-                    providerName: "ChatGPT / Codex",
-                    accountLabel: "Primary",
-                    fetchedAt: now.addingTimeInterval(150),
-                    metrics: [
-                        WatchMetricSnapshot(
-                            id: "codex.session",
-                            label: "5-hour",
-                            usedFraction: 0.55,
-                            remainingFraction: 0.45,
-                            exactValue: "55%",
-                            resetText: "Resets in 1h 57m",
-                            resetsAt: resetsAt
-                        ),
-                    ]
-                ),
-            ],
-            proAccessEndsAt: deadline,
-            proAccessEffectiveAt: now.addingTimeInterval(150)
-        )
+        let unchangedAfterFailedRetry = snapshot(at: 150, used: 0.55, resetText: "Resets in 1h 57m")
         XCTAssertTrue(coordinator.publish(unchangedAfterFailedRetry, force: false))
         XCTAssertEqual(complicationPayloads.count, 3)
 
         // A refresh after the complication aged into staleness (> 15m) wakes the Watch even with identical values.
-        let staleClearedRefresh = WatchDashboardSnapshot(
-            generatedAt: now.addingTimeInterval(2_000),
-            refreshIntervalSeconds: 300,
-            accounts: [
-                WatchAccountSnapshot(
-                    id: "codex.primary",
-                    providerName: "ChatGPT / Codex",
-                    accountLabel: "Primary",
-                    fetchedAt: now.addingTimeInterval(2_000),
-                    metrics: [
-                        WatchMetricSnapshot(
-                            id: "codex.session",
-                            label: "5-hour",
-                            usedFraction: 0.55,
-                            remainingFraction: 0.45,
-                            exactValue: "55%",
-                            resetText: "Resets in 1h 27m",
-                            resetsAt: resetsAt
-                        ),
-                    ]
-                ),
-            ],
-            proAccessEndsAt: deadline,
-            proAccessEffectiveAt: now.addingTimeInterval(2_000)
-        )
+        let staleClearedRefresh = snapshot(at: 2_000, used: 0.55, resetText: "Resets in 1h 27m")
         XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: false))
         XCTAssertEqual(complicationPayloads.count, 4)
 
-        // Access revocation cancels queued complication transfers even when priority budget is exhausted,
-        // and clears dedupe so returning to the prior state after eligibility recovers is not suppressed.
+        // Revocation cancels queued transfers even when budget is 0 and clears dedupe so returning to prior state wakes.
         complicationEligible = false
         let cancelsBeforeRevoke = cancelCount
         let revoked = WatchDashboardSnapshot(
