@@ -650,12 +650,14 @@ final class SurfaceProPublicationTests: XCTestCase {
 
         var contextPayloads: [[String: Any]] = []
         var complicationPayloads: [[String: Any]] = []
+        var cancelCount = 0
         var complicationEligible = true
         let coordinator = PhoneWatchConnectivityCoordinator(
             session: nil,
             defaults: defaults,
             sendApplicationContext: { contextPayloads.append($0) },
             sendComplicationUserInfo: { complicationPayloads.append($0) },
+            cancelComplicationUserInfoTransfers: { cancelCount += 1 },
             canSendComplicationUserInfo: { complicationEligible },
             complicationRetryDelay: .milliseconds(15)
         )
@@ -693,6 +695,9 @@ final class SurfaceProPublicationTests: XCTestCase {
         XCTAssertTrue(coordinator.publish(first, force: false))
         XCTAssertEqual(contextPayloads.count, 1)
         XCTAssertEqual(complicationPayloads.count, 1)
+        let firstSequence = try XCTUnwrap(
+            WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[0]).publicationSequence
+        )
 
         // Unchanged non-forced publication is deduplicated completely.
         XCTAssertFalse(coordinator.publish(first, force: false))
@@ -704,8 +709,9 @@ final class SurfaceProPublicationTests: XCTestCase {
         XCTAssertEqual(contextPayloads.count, 2)
         XCTAssertEqual(complicationPayloads.count, 1)
 
-        // Timestamp-only and countdown-only refreshes (newer fetchedAt, proAccessEffectiveAt, and regenerated
-        // resetText with unchanged resetsAt and usage) update applicationContext without burning a priority transfer.
+        // Timestamp-only and estimated reset-time jitter refreshes (newer fetchedAt, proAccessEffectiveAt,
+        // regenerated resetText, and drifted estimated resetsAt with unchanged usage) update applicationContext
+        // without burning a priority transfer.
         let timestampOnlyRefresh = WatchDashboardSnapshot(
             generatedAt: now.addingTimeInterval(60),
             refreshIntervalSeconds: 300,
@@ -723,7 +729,7 @@ final class SurfaceProPublicationTests: XCTestCase {
                             remainingFraction: 0.60,
                             exactValue: "40%",
                             resetText: "Resets in 1h 59m",
-                            resetsAt: resetsAt,
+                            resetsAt: resetsAt.addingTimeInterval(23),
                             fetchedAt: now.addingTimeInterval(60)
                         ),
                     ]
@@ -772,25 +778,45 @@ final class SurfaceProPublicationTests: XCTestCase {
         XCTAssertTrue(coordinator.publish(updated, force: false))
         XCTAssertEqual(contextPayloads.count, 4)
         XCTAssertEqual(complicationPayloads.count, 2)
+        let secondSequence = try XCTUnwrap(
+            WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[1]).publicationSequence
+        )
 
-        // If a priority transfer fails asynchronously, the coordinator automatically schedules one bounded
-        // retry without waiting for another manual or timer refresh, and does not loop on repeated failure.
-        coordinator.handleComplicationTransferDidFinish(failed: true)
+        // If the latest priority transfer fails asynchronously, an older transfer's delayed success must NOT
+        // cancel the scheduled bounded retry, and a second failure for the same payload must not loop.
+        coordinator.handleComplicationTransferDidFinish(sequence: secondSequence, failed: true)
+        coordinator.handleComplicationTransferDidFinish(sequence: firstSequence, failed: false)
         for _ in 0..<20 where complicationPayloads.count < 3 {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(contextPayloads.count, 4)
         XCTAssertEqual(complicationPayloads.count, 3)
+        let thirdSequence = try XCTUnwrap(
+            WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[2]).publicationSequence
+        )
 
-        coordinator.handleComplicationTransferDidFinish(failed: true)
+        coordinator.handleComplicationTransferDidFinish(sequence: thirdSequence, failed: true)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(complicationPayloads.count, 3, "a second failure for the same payload must not loop")
 
+        // Access revocation cancels queued complication transfers even when priority budget is exhausted.
+        complicationEligible = false
+        let cancelsBeforeRevoke = cancelCount
+        let revoked = WatchDashboardSnapshot(
+            generatedAt: now.addingTimeInterval(180),
+            refreshIntervalSeconds: 300,
+            accounts: [],
+            isProLocked: true
+        )
+        XCTAssertTrue(coordinator.publish(revoked, force: false))
+        XCTAssertGreaterThan(cancelCount, cancelsBeforeRevoke)
+        XCTAssertEqual(complicationPayloads.count, 3)
+
         // Switching to a different paired Watch clears priority dedupe so activation sends a priority wake.
-        coordinator.handleComplicationTransferDidFinish(failed: false)
+        complicationEligible = true
         coordinator.handleActiveWatchDidChange()
         XCTAssertTrue(coordinator.publish(updated, force: true))
-        XCTAssertEqual(contextPayloads.count, 5)
+        XCTAssertEqual(contextPayloads.count, 6)
         XCTAssertEqual(complicationPayloads.count, 4)
     }
 

@@ -434,9 +434,9 @@ public struct WatchDashboardSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    /// Canonical encoding excluding refresh timestamps (`generatedAt`, `proAccessEffectiveAt`,
-    /// account `fetchedAt`, and metric `fetchedAt`) so identical refreshes and timed-subscription
-    /// clock advances update `applicationContext` freshness without spending the finite daily
+    /// Canonical encoding excluding refresh and reset timestamps (`generatedAt`, `proAccessEffectiveAt`,
+    /// account/metric `fetchedAt`, `resetText`, and `resetsAt`) so unchanged polls and estimated
+    /// countdown jitter still update `applicationContext` without spending the finite daily
     /// `transferCurrentComplicationUserInfo` budget.
     public func complicationDisplayData() throws -> Data {
         let normalizedAccounts = accounts.map { account in
@@ -459,8 +459,8 @@ public struct WatchDashboardSnapshot: Codable, Equatable, Sendable {
                         remainingFraction: metric.remainingFraction,
                         exactValue: metric.exactValue,
                         severity: metric.severity,
-                        resetText: metric.resetsAt == nil ? metric.resetText : nil,
-                        resetsAt: metric.resetsAt,
+                        resetText: nil,
+                        resetsAt: nil,
                         resetDisplayStyle: metric.resetDisplayStyle,
                         fetchedAt: nil,
                         visualizationStyle: metric.visualizationStyle
