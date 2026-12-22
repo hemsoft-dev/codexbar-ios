@@ -610,14 +610,15 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
                 ordered.clearsComplicationStaleness(comparedTo: $0, at: ordered.generatedAt)
             } ?? false
             let complicationDisplayChanged = complicationDisplayData != lastComplicationDisplayData || clearedStaleness
+            // Always cancel queued transfers on access revocation so stale unlocked usage can never outlive
+            // revocation, even if budget is exhausted (and re-check eligibility in case cancellation frees a slot).
+            let canceledForRevocation = ordered.isProLocked && complicationDisplayChanged
+            if canceledForRevocation {
+                cancelOutstandingComplicationTransfers()
+            }
             let shouldAttemptPriorityTransfer = complicationDisplayChanged && isComplicationTransferEligible
             guard semanticChanged || force || shouldAttemptPriorityTransfer else { return false }
             let context = try ordered.applicationContext()
-            // Cancel any queued complication transfer before updating context or checking priority budget
-            // so stale unlocked usage can never outlive access revocation or newer data when budget is 0.
-            if complicationDisplayChanged {
-                cancelOutstandingComplicationTransfers()
-            }
             var sentAnything = false
             if semanticChanged || force {
                 if let sendApplicationContext {
@@ -628,17 +629,25 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
                     return false
                 }
                 try deduplicator.recordSent(ordered)
+                if lastComplicationDisplayData == complicationDisplayData {
+                    lastComplicationSnapshot = ordered
+                }
                 sentAnything = true
             }
-            if shouldAttemptPriorityTransfer, deliverComplicationUpdateIfEligible(context, sequence: ordered.publicationSequence) {
-                complicationRetryTask?.cancel()
-                complicationRetryTask = nil
-                if complicationDisplayData != retriedComplicationDisplayData {
-                    retriedComplicationDisplayData = nil
+            if shouldAttemptPriorityTransfer {
+                if !canceledForRevocation {
+                    cancelOutstandingComplicationTransfers()
                 }
-                lastComplicationDisplayData = complicationDisplayData
-                lastComplicationSnapshot = ordered
-                sentAnything = true
+                if deliverComplicationUpdateIfEligible(context, sequence: ordered.publicationSequence) {
+                    complicationRetryTask?.cancel()
+                    complicationRetryTask = nil
+                    if complicationDisplayData != retriedComplicationDisplayData {
+                        retriedComplicationDisplayData = nil
+                    }
+                    lastComplicationDisplayData = complicationDisplayData
+                    lastComplicationSnapshot = ordered
+                    sentAnything = true
+                }
             }
             return sentAnything
         } catch {

@@ -517,6 +517,10 @@ final class WatchDashboardStore: NSObject, ObservableObject {
         }
     }
 
+    var hasScheduledSnapshotRequest: Bool {
+        snapshotRequestTask != nil || hasQueuedSnapshotRequest
+    }
+
     private var hasUnprocessedDelegateEvents: Bool {
         nextDelegateEventSequence != delegateEventSequencer.issuedEventCount
             || !pendingDelegateEvents.isEmpty

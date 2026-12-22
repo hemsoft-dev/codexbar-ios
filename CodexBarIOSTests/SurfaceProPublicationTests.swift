@@ -729,12 +729,15 @@ final class SurfaceProPublicationTests: XCTestCase {
         XCTAssertEqual(contextPayloads.count, 3)
         XCTAssertEqual(complicationPayloads.count, 1)
 
-        // Temporarily ineligible priority transfer updates applicationContext and retries once eligible.
+        // Temporarily ineligible priority transfer updates applicationContext without canceling an existing
+        // unlocked wake, then retries priority delivery once eligibility returns.
         complicationEligible = false
+        let cancelsBeforeIneligibleUpdate = cancelCount
         let updated = snapshot(at: 120, used: 0.55, resetText: "Resets in 1h 58m")
         XCTAssertTrue(coordinator.publish(updated, force: false))
         XCTAssertEqual(contextPayloads.count, 4)
         XCTAssertEqual(complicationPayloads.count, 1)
+        XCTAssertEqual(cancelCount, cancelsBeforeIneligibleUpdate)
 
         complicationEligible = true
         XCTAssertTrue(coordinator.publish(updated, force: false))
@@ -756,16 +759,18 @@ final class SurfaceProPublicationTests: XCTestCase {
             WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[2]).publicationSequence
         )
 
-        // A second failure stops retrying and unchanged polls do not bypass the retry cap.
+        // A second failure stops retrying and steady 5-minute unchanged polls keep advancing freshness without
+        // burning priority transfers (even past 20 minutes).
         coordinator.handleComplicationTransferDidFinish(sequence: thirdSequence, failed: true)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(complicationPayloads.count, 3, "a second failure for the same payload must not loop")
-        let unchangedAfterFailedRetry = snapshot(at: 150, used: 0.55, resetText: "Resets in 1h 57m")
-        XCTAssertTrue(coordinator.publish(unchangedAfterFailedRetry, force: false))
+        for minuteOffset in [420.0, 720.0, 1_020.0, 1_320.0] {
+            XCTAssertTrue(coordinator.publish(snapshot(at: minuteOffset, used: 0.55, resetText: "Resets"), force: false))
+        }
         XCTAssertEqual(complicationPayloads.count, 3)
 
-        // A refresh after the complication aged into staleness (> 15m) wakes the Watch even with identical values.
-        let staleClearedRefresh = snapshot(at: 2_000, used: 0.55, resetText: "Resets in 1h 27m")
+        // A refresh after a real >15m gap (stale marker shown) wakes the Watch even with identical values.
+        let staleClearedRefresh = snapshot(at: 3_000, used: 0.55, resetText: "Resets")
         XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: false))
         XCTAssertEqual(complicationPayloads.count, 4)
 
