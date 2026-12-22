@@ -341,6 +341,37 @@ class BoundedProcessTests(unittest.TestCase):
         status = R.subprocess.run(['ps', '-p', str(pid), '-o', 'stat='], capture_output=True, text=True).stdout.strip()
         self.assertTrue(not status or status.startswith('Z'), status)
 
+    def test_default_observer_limits_cover_hosted_log_queries_and_stay_finite(self):
+        command_seconds = R.OBSERVER_LIMITS['commandSeconds']
+        phase_seconds = R.OBSERVER_LIMITS['phaseSeconds']
+        self.assertEqual(command_seconds, 45)
+        self.assertEqual(phase_seconds, 120)
+        self.assertGreater(command_seconds, 15.6)
+        self.assertGreaterEqual(phase_seconds, 2 * command_seconds)
+
+    def test_slow_command_within_budget_completes_and_phase_deadline_caps_hang(self):
+        slow_ok = 'import time; time.sleep(0.15); print("ok", flush=True)'
+        with patch.dict(R.OBSERVER_LIMITS, commandSeconds=1.0, phaseSeconds=2.0):
+            out = R.observer_command(self.folder, 'slow-ok', [sys.executable, '-c', slow_ok], time.monotonic() + 2.0)
+        self.assertEqual(out.strip(), b'ok')
+        ok_row = E.read(self.folder / 'slow-ok.json')
+        self.assertTrue(ok_row['complete'])
+        self.assertFalse(ok_row['timedOut'])
+
+        hang = 'import sys, time; print("partial", flush=True); time.sleep(20)'
+        with patch.dict(R.OBSERVER_LIMITS, commandSeconds=10.0), self.assertRaisesRegex(R.PhaseFailure, 'deadline'):
+            R.observer_command(self.folder, 'phase-cap', [sys.executable, '-c', hang], time.monotonic() + 0.5)
+        cap_row = E.read(self.folder / 'phase-cap.json')
+        self.assertFalse(cap_row['complete'])
+        self.assertTrue(cap_row['timedOut'])
+        self.assertEqual((self.folder / 'phase-cap.stdout').read_text().strip(), 'partial')
+
+        with self.assertRaisesRegex(R.PhaseFailure, 'phase deadline exhausted'):
+            R.observer_command(self.folder, 'phase-expired', [sys.executable, '-c', 'print("never")'], time.monotonic() - 0.01)
+        expired_row = E.read(self.folder / 'phase-expired.json')
+        self.assertFalse(expired_row['complete'])
+        self.assertTrue(expired_row['timedOut'])
+
     def test_export_cap_also_checks_fast_completed_command(self):
         export = self.folder / 'export'
         export.mkdir()

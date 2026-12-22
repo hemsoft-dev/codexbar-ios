@@ -278,7 +278,11 @@ def binaries(derived, signed):
 OBSERVER_PHASES = {'ui-native', 'ui-native-purchase-error'}
 OBSERVER_SUBSYSTEM = 'com.hemsoft.CodexBarIOS.native-readiness'
 OBSERVER_PREFIX = 'CB517NATIVE '
-OBSERVER_LIMITS = dict(commandSeconds=15, phaseSeconds=60, stdoutBytes=8 * 1024 * 1024,
+# Hosted 2.1.0 qualification (#607, #616) hit the old 15 s cap on passing shards:
+# run 45842392758 (app-trace 1.2 s / 15.6 s timeout / 2.2 s; app-sdk 5.1 s / 7.8 s)
+# and run 45886967908 (app-sdk 15.0 s timeout), vs ~1 s locally. 45 s per command
+# (~3x margin) and 120 s per phase cover two slow log queries while staying finite.
+OBSERVER_LIMITS = dict(commandSeconds=45, phaseSeconds=120, stdoutBytes=8 * 1024 * 1024,
                        # Known retained export is197059893bytes; only the bounded session survives staging.
                        exportBytes=256 * 1024 * 1024, exportFiles=2048, sessionBytes=32 * 1024 * 1024)
 
