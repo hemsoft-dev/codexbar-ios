@@ -6,6 +6,13 @@ building, testing, or releasing the app.
 
 ## 2.2.0 - Unreleased
 
+### Fixed
+
+- Antigravity refreshes now open Google's updated Usage settings screen
+  (`settingsScreen=Usage`) instead of the Models screen, restoring usage reads
+  after Google split Models and Usage into separate screens.
+  ([#621](https://github.com/hemsoft-dev/codexbar-ios/issues/621))
+
 ### Developer Experience
 
 - Raise the manual native-UI observer timeouts in `scripts/pro_release_runner.py`
