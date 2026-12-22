@@ -312,6 +312,22 @@ final class AntigravityAccountTests: XCTestCase {
         XCTAssertEqual(AntigravityGateDiagnostics.describe(url), "accounts.google.com/v3/signin/identifier")
         XCTAssertEqual(AntigravityGateDiagnostics.describe(nil), "none")
     }
+
+    @MainActor
+    func testLaunchSequenceStartsEntitlementBeforeWebsiteDataCleanup() async {
+        var events: [String] = []
+        await CodexBarIOSApp.runLaunchSequence(
+            startEntitlement: {
+                events.append("entitlement-start-begin")
+                await Task.yield()
+                events.append("entitlement-start-end")
+            },
+            removeWebsiteData: {
+                events.append("website-data-cleanup")
+            }
+        )
+        XCTAssertEqual(events, ["entitlement-start-begin", "entitlement-start-end", "website-data-cleanup"])
+    }
 }
 
 private struct RefusingSecretStore: SecretStore {

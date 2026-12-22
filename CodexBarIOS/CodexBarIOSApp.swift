@@ -134,17 +134,21 @@ struct CodexBarIOSApp: App {
                 .environment(\.originalPurchaserNotice, originalPurchaserNotice)
                 .preferredColorScheme(configurationStore.appAppearance.colorScheme)
                 .task {
-                    await removeRetiredGoogleWebsiteData()
-                    configurationStore.removeUnusedAntigravityWebsiteData()
                     #if DEBUG
                     if let fixtures = UITestFixtures.current {
                         guard !fixtures.isNativeTestHost else { return }
-                        await fixtures.entitlement.start()
+                        await Self.runLaunchSequence(
+                            startEntitlement: { await fixtures.entitlement.start() },
+                            removeWebsiteData: { await removeWebsiteDataNoAccountUses() }
+                        )
                         return
                     }
                     if screenshotConfiguration != nil { return }
                     #endif
-                    await proEntitlement.start()
+                    await Self.runLaunchSequence(
+                        startEntitlement: { await proEntitlement.start() },
+                        removeWebsiteData: { await removeWebsiteDataNoAccountUses() }
+                    )
                 }
                 .onChange(of: scenePhase) { _, phase in
                     guard phase == .active else { return }
@@ -335,6 +339,25 @@ private enum DebugUsageAlertMode {
     }
 }
 #endif
+
+extension CodexBarIOSApp {
+    /// Runs purchase entitlement startup before website-data cleanup so the first purchase read never waits
+    /// behind WebKit startup or competes with WebKit's network/certificate checks.
+    @MainActor
+    static func runLaunchSequence(
+        startEntitlement: () async -> Void,
+        removeWebsiteData: () async -> Void
+    ) async {
+        await startEntitlement()
+        await removeWebsiteData()
+    }
+
+    @MainActor
+    fileprivate func removeWebsiteDataNoAccountUses() async {
+        await removeRetiredGoogleWebsiteData()
+        configurationStore.removeUnusedAntigravityWebsiteData()
+    }
+}
 
 /// Removes what the retired Gemini sign-in left in the shared website data store, once per installation.
 /// Antigravity (#601) signs in through per-account stores of its own, which this never opens.
