@@ -668,3 +668,18 @@ Replaying the hosted SARIF and source-reach file against this baseline accepts
 the four findings with none blocking. A replay is not a hosted pass: the
 merged candidate needs its own successful analysis, recorded on
 [#607](https://github.com/hemsoft-dev/codexbar-ios/issues/607).
+
+## December 22 source review for Antigravity Usage settings screen (#621)
+
+Reviewed commit `5cbfd7acf1dcc11dd507addc7e5e2961bac26f15` binds source snapshot
+`be3452c3ce8e3b1e115154e7dee4d2cca6c3ec4235ed293fc9760fdbe5360528`. Production
+Swift changed only in `CodexBarIOS/Services/AntigravityWebSession.swift`
+(switching the settings query parameter from `settingsScreen=Models` to
+`settingsScreen=Usage` and updating its doc comment) and
+`CodexBarIOS/Services/AntigravityGateDiagnostics.swift` (checking for
+`models-quota-section`, the `Usage` heading, and `Model Quota` in DEBUG-only
+diagnostics). Neither file
+contains or touches any of the four accepted findings or their consumers, and
+no new credential, storage, or network boundary is introduced. This renewal is
+a source review, not a new CodeQL run.
+([#621](https://github.com/hemsoft-dev/codexbar-ios/issues/621))

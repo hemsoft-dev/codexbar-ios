@@ -71,18 +71,18 @@ final class AntigravityWebSessionTests: XCTestCase, @unchecked Sendable {
     func testPagesOpenedForAReadAreGooglesAntigravityAppOnly() {
         let urls = AntigravityPagePolicy.pageURLs(pagePath: "/u/1/remote/settings").map(\.absoluteString)
         XCTAssertEqual(urls, [
-            "https://antigravity.google.com/u/1/remote/settings?settingsScreen=Models",
-            "https://antigravity.google.com/remote/settings?settingsScreen=Models",
-            "https://antigravity.google.com/?settingsOpen=true&settingsScreen=Models",
+            "https://antigravity.google.com/u/1/remote/settings?settingsScreen=Usage",
+            "https://antigravity.google.com/remote/settings?settingsScreen=Usage",
+            "https://antigravity.google.com/?settingsOpen=true&settingsScreen=Usage",
         ])
         // On the owner's phone Google's app reported its address as the entry, `/remote`, while showing usage.
         XCTAssertEqual(AntigravityPagePolicy.pageURLs(pagePath: "/remote").map(\.absoluteString), [
-            "https://antigravity.google.com/remote/settings?settingsScreen=Models",
-            "https://antigravity.google.com/?settingsOpen=true&settingsScreen=Models",
+            "https://antigravity.google.com/remote/settings?settingsScreen=Usage",
+            "https://antigravity.google.com/?settingsOpen=true&settingsScreen=Usage",
         ])
         XCTAssertEqual(
             AntigravityPagePolicy.pageURLs(pagePath: "/u/1/remote").first?.absoluteString,
-            "https://antigravity.google.com/u/1/remote/settings?settingsScreen=Models"
+            "https://antigravity.google.com/u/1/remote/settings?settingsScreen=Usage"
         )
         XCTAssertEqual(AntigravityPagePolicy.pageURLs(pagePath: nil).count, 2)
         XCTAssertEqual(AntigravityPagePolicy.pageURLs(pagePath: "https://evil.example/settings").count, 2)

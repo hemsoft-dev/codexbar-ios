@@ -203,8 +203,12 @@ final class AntigravityAccountTests: XCTestCase {
         XCTAssertEqual(reads.map(\.websiteDataStoreID), [session.storeID, session.storeID], "it reads with this sign-in's own store")
         XCTAssertEqual(reads.map(\.pagePath), ["/u/1/remote", "/u/1/remote"], "and the account the visible page is showing")
         XCTAssertEqual(
-            AntigravityPagePolicy.pageURLs(pagePath: reads.first?.pagePath).first?.absoluteString,
-            "https://antigravity.google.com/u/1/remote/settings?settingsScreen=Models"
+            AntigravityPagePolicy.pageURLs(pagePath: reads.first?.pagePath).map(\.absoluteString),
+            [
+                "https://antigravity.google.com/u/1/remote/settings?settingsScreen=Usage",
+                "https://antigravity.google.com/remote/settings?settingsScreen=Usage",
+                "https://antigravity.google.com/?settingsOpen=true&settingsScreen=Usage",
+            ]
         )
         AntigravitySignInSession.discard(storeID: session.storeID)
     }

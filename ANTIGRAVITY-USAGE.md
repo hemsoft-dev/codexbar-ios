@@ -32,12 +32,20 @@ read reports "sign in again" in under a second, and in the iOS simulator the
 in-app browser reaches Google's "Sign in" form after the notice. Nobody entered
 credentials, so whether Google accepts a sign-in there is still unverified.
 
+On December 22, 2026, inspection of Google's live public Antigravity web bundle
+confirmed that Google split the former `Models & Usage` settings screen into
+separate `Models` (`settingsScreen=Models`, model selection and API keys only)
+and `Usage` (`settingsScreen=Usage`, plan, credits, and Model Quota) screens
+([issue #621](https://github.com/hemsoft-dev/codexbar-ios/issues/621)). CodexBar
+now opens `settingsScreen=Usage`. The RPC hosts, method names, protobuf field
+layout, and signed-out `ServiceLogin` link were unchanged.
+
 ## What CodexBar does
 
 1. The customer picks Antigravity in Add Account and reads a notice. Nothing
    loads from Google before they accept it.
 2. An in-app browser opens Google's Antigravity web app at
-   `https://antigravity.google.com/remote/settings?settingsScreen=Models`.
+   `https://antigravity.google.com/remote/settings?settingsScreen=Usage`.
    Signed out, that page stays on its own address and shows Google's Sign in
    link. The browser follows that link once, as a tap would, and the customer
    signs in on Google's form. When Google sends them back, the browser reopens

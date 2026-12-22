@@ -88,14 +88,14 @@ public enum AntigravitySignInError: LocalizedError, Equatable {
 public enum AntigravityPagePolicy {
     public static let pageHost = "antigravity.google.com"
     static let defaultPagePath = "/remote/settings"
-    static let modelsScreenQuery = "settingsScreen=Models"
+    static let usageScreenQuery = "settingsScreen=Usage"
     static let quotaMethodSuffix = "/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/GetUserQuotaSummary"
     static let profileMethodSuffix = "/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/GetUserProfile"
     static let responseHosts: Set<String> = ["aicode.clients6.google.com", "aicode.googleapis.com"]
     public static let messageHandlerName = "codexbarAntigravity"
     /// Google's app shows Settings as a list on a narrow page, and the address then opens the list, not the usage
-    /// screen. On a wide page the same address opens Models & Usage, which is what asks for quota. Seen on the
-    /// owner's phone on November 24, 2026: a 390-point page never asked for quota.
+    /// screen. On a wide page (`>= 640` pt) the same address opens Settings -> Usage (`settingsScreen=Usage`), which
+    /// is what asks for quota. Seen on the owner's phone on November 24, 2026: a 390-point page never asked for quota.
     public static let hiddenPageSize = CGSize(width: 1280, height: 900)
     static let maximumBodyLength = 256 * 1024
 
@@ -120,9 +120,9 @@ public enum AntigravityPagePolicy {
             components.host = pageHost
             components.path = path
             if path.hasSuffix("/settings") {
-                components.percentEncodedQuery = modelsScreenQuery
+                components.percentEncodedQuery = usageScreenQuery
             } else if path == "/" {
-                components.percentEncodedQuery = "settingsOpen=true&" + modelsScreenQuery
+                components.percentEncodedQuery = "settingsOpen=true&" + usageScreenQuery
             }
             if let url = components.url, !urls.contains(url) { urls.append(url) }
         }
