@@ -8,6 +8,11 @@ building, testing, or releasing the app.
 
 ### Developer Experience
 
+- Raise the manual native-UI observer timeouts in `scripts/pro_release_runner.py`
+  from 15 s per command / 60 s per phase to 45 s / 120 s so slow hosted
+  `simctl spawn log show` queries do not fail passing native StoreKit UI shards.
+  ([#616](https://github.com/hemsoft-dev/codexbar-ios/issues/616))
+
 - Record the CodexBar 2.1.0 build 6 App Store release (December 20, 2026) and
   advance all fourteen Xcode configurations to development version 2.2.0 build
   7.

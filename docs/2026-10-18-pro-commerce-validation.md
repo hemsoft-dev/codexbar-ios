@@ -293,7 +293,7 @@ timing and not the app
 | Evidence | Meaning |
 | --- | --- |
 | The journey fails with `Purchase information did not resolve`, the phase's `native-observer/app-sdk.stdout` has `Completed async eval kickoff` with no `trustd returned` after it, and `app-trace.stdout` has more `appTransactionBegin` than `appTransactionReturn` events | The simulator's trust daemon never answered the certificate check behind StoreKit's `AppTransaction`. The app was waiting on StoreKit. |
-| `outcome.json` has `Observer command deadline exceeded` and every phase summary passed | The evidence command `simctl spawn log show` ran past its 15-second limit. |
+| `outcome.json` has `Observer command deadline exceeded` or `Observer phase deadline exhausted` and every phase summary passed | An evidence command (such as `simctl spawn log show`) exceeded the 45-second per-command limit or the 120-second per-phase observer budget ([#616](https://github.com/hemsoft-dev/codexbar-ios/issues/616)). Those limits were raised from 15 s / 60 s after 2.1.0 hosted runs `45842392758` (`app-trace` 1.2 s, 15.6 s timeout, 2.2 s; `app-sdk` 5.1 s, 7.8 s) and `45886967908` (`app-sdk` 15.0 s timeout) timed out on passing shards. Partial output and command receipts remain in `native-observer/`; a phase without usable evidence still fails closed. |
 
 For either one, rerun only the failed shard: `gh run rerun <run-id> --failed`.
 Each shard publishes a proof for the exact commit and the final job reads all

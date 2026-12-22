@@ -341,6 +341,94 @@ class BoundedProcessTests(unittest.TestCase):
         status = R.subprocess.run(['ps', '-p', str(pid), '-o', 'stat='], capture_output=True, text=True).stdout.strip()
         self.assertTrue(not status or status.startswith('Z'), status)
 
+    def test_default_observer_limits_cover_hosted_log_queries_and_stay_finite(self):
+        command_seconds = R.OBSERVER_LIMITS['commandSeconds']
+        phase_seconds = R.OBSERVER_LIMITS['phaseSeconds']
+        self.assertEqual(command_seconds, 45)
+        self.assertEqual(phase_seconds, 120)
+        self.assertGreater(command_seconds, 15.6)
+        self.assertGreaterEqual(phase_seconds, 2 * command_seconds)
+
+    def test_slow_command_within_budget_completes_and_phase_deadline_caps_hang(self):
+        def run_simulated_duration(label, elapsed):
+            clock = [1000.0]
+            process = FakeObserverProcess()
+            chunks = {101: [b'partial\n', b''], 102: [b'']}
+
+            class FakePipe:
+                def __init__(self, fd, name):
+                    self._fd, self.name = fd, name
+                def fileno(self): return self._fd
+                def close(self): process.events.append('close-' + self.name)
+
+            process.stdout = FakePipe(101, 'stdout')
+            process.stderr = FakePipe(102, 'stderr')
+
+            class TimedSelector:
+                def __init__(self):
+                    self.keys = {}
+                    self.advanced = False
+                def __enter__(self): return self
+                def __exit__(self, *_): return None
+                def register(self, fileobj, _event, data):
+                    self.keys[fileobj] = type('Key', (), {'fileobj': fileobj, 'data': data})()
+                def unregister(self, fileobj):
+                    self.keys.pop(fileobj, None)
+                def get_map(self): return self.keys
+                def select(self, timeout=None):
+                    if not self.advanced:
+                        self.advanced = True
+                        clock[0] += elapsed
+                    return [(key, 1) for key in list(self.keys.values())]
+
+            def fake_read(fd, _size):
+                return chunks[fd].pop(0) if chunks[fd] else b''
+
+            with patch.object(R.time, 'monotonic', side_effect=lambda: clock[0]), \
+                    patch.object(R.subprocess, 'Popen', return_value=process), \
+                    patch.object(R.selectors, 'DefaultSelector', return_value=TimedSelector()), \
+                    patch.object(R.os, 'read', side_effect=fake_read), \
+                    patch.object(R.os, 'killpg'):
+                deadline = clock[0] + R.OBSERVER_LIMITS['phaseSeconds']
+                return R.observer_command(self.folder, label, ['fake-log-show'], deadline)
+
+        # A 16.0 s hosted log query fails under the old 15 s cap, but succeeds under default 45 s / 120 s limits.
+        with patch.dict(R.OBSERVER_LIMITS, commandSeconds=15), self.assertRaisesRegex(R.PhaseFailure, 'deadline'):
+            run_simulated_duration('old-cap-16s', 16.0)
+        old_row = E.read(self.folder / 'old-cap-16s.json')
+        self.assertFalse(old_row['complete'])
+        self.assertTrue(old_row['timedOut'])
+
+        out = run_simulated_duration('hosted-16s', 16.0)
+        self.assertEqual(out, b'partial\n')
+        ok_row = E.read(self.folder / 'hosted-16s.json')
+        self.assertTrue(ok_row['complete'])
+        self.assertFalse(ok_row['timedOut'])
+        self.assertGreaterEqual(ok_row['seconds'], 16.0)
+
+        # A command past the live 45 s cap still fails closed with partial stdout preserved.
+        with self.assertRaisesRegex(R.PhaseFailure, 'deadline'):
+            run_simulated_duration('hung-46s', 46.0)
+        hung_row = E.read(self.folder / 'hung-46s.json')
+        self.assertFalse(hung_row['complete'])
+        self.assertTrue(hung_row['timedOut'])
+        self.assertEqual((self.folder / 'hung-46s.stdout').read_text(), 'partial\n')
+
+        # Phase deadline caps a command even when commandSeconds is larger, and stops before launch once exhausted.
+        hang = 'import sys, time; print("partial", flush=True); time.sleep(20)'
+        with patch.dict(R.OBSERVER_LIMITS, commandSeconds=10.0), self.assertRaisesRegex(R.PhaseFailure, 'deadline'):
+            R.observer_command(self.folder, 'phase-cap', [sys.executable, '-c', hang], time.monotonic() + 0.5)
+        cap_row = E.read(self.folder / 'phase-cap.json')
+        self.assertFalse(cap_row['complete'])
+        self.assertTrue(cap_row['timedOut'])
+        self.assertEqual((self.folder / 'phase-cap.stdout').read_text().strip(), 'partial')
+
+        with self.assertRaisesRegex(R.PhaseFailure, 'phase deadline exhausted'):
+            R.observer_command(self.folder, 'phase-expired', [sys.executable, '-c', 'print("never")'], time.monotonic() - 0.01)
+        expired_row = E.read(self.folder / 'phase-expired.json')
+        self.assertFalse(expired_row['complete'])
+        self.assertTrue(expired_row['timedOut'])
+
     def test_export_cap_also_checks_fast_completed_command(self):
         export = self.folder / 'export'
         export.mkdir()
