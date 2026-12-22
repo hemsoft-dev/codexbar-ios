@@ -699,3 +699,15 @@ the priority `transferCurrentComplicationUserInfo` path sends the same
 credential-free `WatchDashboardSnapshot` application context already sent over
 `updateApplicationContext`. This renewal is a source review, not a new CodeQL
 run. ([#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617))
+
+## December 22 source review for Pro entitlement launch ordering (#612)
+
+Reviewed commit `9f23b55902565f1722506a6da4ba8d9040f643d3` binds source snapshot
+`e09a70b8873a3b9afa24f7e4eb9f72c0580daade58320df3a1375421c55a372c`. Production
+Swift changed only in `CodexBarIOS/CodexBarIOSApp.swift`, reordering the
+launch `.task` so `ProEntitlementStore.start()` completes before
+`removeWebsiteDataNoAccountUses()` runs. That file does not contain or touch
+any of the four accepted findings or their consumers, and no new credential,
+storage, or network boundary is introduced. This renewal is a source review,
+not a new CodeQL run. ([#612](https://github.com/hemsoft-dev/codexbar-ios/issues/612))
+
