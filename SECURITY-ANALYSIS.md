@@ -671,13 +671,14 @@ merged candidate needs its own successful analysis, recorded on
 
 ## December 22 source review for Antigravity Usage settings screen (#621)
 
-Reviewed commit `e096bd551b1ec341d585c12f2b80819dead45480` binds source snapshot
-`ba074510c1da49da8ed2a2200617e14e34fa7e46016af580d575ca541a4104b7`. Production
+Reviewed commit `5cbfd7acf1dcc11dd507addc7e5e2961bac26f15` binds source snapshot
+`be3452c3ce8e3b1e115154e7dee4d2cca6c3ec4235ed293fc9760fdbe5360528`. Production
 Swift changed only in `CodexBarIOS/Services/AntigravityWebSession.swift`
 (switching the settings query parameter from `settingsScreen=Models` to
 `settingsScreen=Usage` and updating its doc comment) and
 `CodexBarIOS/Services/AntigravityGateDiagnostics.swift` (checking for
-`models-quota-section` / `Model Quota` in DEBUG-only diagnostics). Neither file
+`models-quota-section`, the `Usage` heading, and `Model Quota` in DEBUG-only
+diagnostics). Neither file
 contains or touches any of the four accepted findings or their consumers, and
 no new credential, storage, or network boundary is introduced. This renewal is
 a source review, not a new CodeQL run.
