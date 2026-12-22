@@ -2,7 +2,20 @@
 
 This document tracks the work required to ship CodexBar for iOS and iPadOS through TestFlight and App Store review.
 
-Status last reviewed: November 27, 2026
+Status last reviewed: December 22, 2026
+
+## CodexBar 2.2.0 development
+
+Reconciled December 22, 2026 under
+[#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618).
+
+| Item | Value | Evidence |
+| --- | --- | --- |
+| Live version | 2.1.0 build 6, public since December 20, 2026 (6:53 PM EST / `2026-12-20T23:53:37Z`) | Apple's public lookup (`https://itunes.apple.com/lookup?bundleId=com.hemsoft.CodexBarIOS`) on December 22, 2026 reports `2.1.0`, Free |
+| Live source | `ab22e84c3ce794243b215005561035959e56c255`, tags `v2.1.0-build6` and `v2.1.0-build6-rc2` | [Upload, review preparation and submission](#upload-review-preparation-and-submission) |
+| Development source | 2.2.0 build 7 (`Unreleased`), all fourteen project configurations | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.0 changelog](CHANGELOG.md#220---unreleased) |
+| Local release notes | Retained at shipped 2.1.0 copy until 2.2.0 customer-visible changes are drafted | [release_notes.txt](fastlane/metadata/en-US/release_notes.txt) |
+| App Store Connect | No fresh App Store Connect API readback or write performed for 2.2.0 | Release preparation, upload, and submission are separate owner-approved steps |
 
 ## CodexBar 2.1.0 release preparation
 
@@ -69,23 +82,18 @@ characters of 4,000 and now say that Google Gemini was removed. The public
 screenshots show Codex, GitHub Copilot, GitHub Billing, OpenRouter and
 OpenCode, none of the removed providers, so they are kept.
 
-### App Store Connect state and what still waits for Franz
+### App Store Connect state and release outcome
 
 Franz approved the upload and the review preparation on November 26, and the
 description fix and the submission with manual release on November 27
 ([#613](https://github.com/hemsoft-dev/codexbar-ios/issues/613)). Version
-2.1.0 build 6 is **waiting for review**; see
-[Upload, review preparation and submission](#upload-review-preparation-and-submission).
+2.1.0 build 6 was submitted for App Review on November 27
+([Upload, review preparation and submission](#upload-review-preparation-and-submission))
+and released to the App Store on December 20, 2026 at 6:53 PM EST
+(`2026-12-20T23:53:37Z`), verified via Apple's public lookup on December 22,
+2026 (`2.1.0`, Free, [#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)).
 
-Still waiting for him:
-
-- The release. The version is set to manual release, so after Apple approves
-  it nothing goes live until he releases it. A phased release is his choice at
-  that point; none is set.
-- TestFlight checks on iPhone, iPad and Apple Watch, if he wants them before
-  releasing.
-
-If Apple asks for authorization from Google for Antigravity (guideline 5.2.2),
+If Apple later asks for authorization from Google for Antigravity (guideline 5.2.2),
 stop and report on [#601](https://github.com/hemsoft-dev/codexbar-ios/issues/601).
 
 ### Not verified
@@ -206,18 +214,20 @@ The existing [October 23 readback](https://github.com/hemsoft-dev/codexbar-ios/i
 records public 2.0.0 distribution at 11:56:39 AM EDT. This update reconciles
 those records. A separate November 15 public-page observation is recorded
 below; no fresh App Store Connect observation was performed.
-As of November 27, 2026, **2.1.0 build 6** is submitted for App Review and
-not released; the distributed version is still **2.0.0 build 5**. The launch
-sequence below is retained history.
+As of December 22, 2026, **2.1.0 build 6** is live on the App Store (released
+December 20, 2026 at 6:53 PM EST, Free, verified via Apple's public lookup;
+[#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)). Development
+source on `main` is **2.2.0 build 7 (`Unreleased`)** across all fourteen active
+project configurations. The earlier 2.0 launch sequence and 2.1.0 preparation
+notes below are retained history.
 
-[Next-version preparation](https://github.com/hemsoft-dev/codexbar-ios/issues/568)
-uses 2.1.0 for the merged provider and dashboard changes since shipped 2.0.
-All fourteen active project configurations retain build 6. The
-[changelog](CHANGELOG.md#210---2026-11-27) and local
-[draft release notes](fastlane/metadata/en-US/release_notes.txt) describe this
-development source. Build 6 is retained from the prior preparation. No new
-upload-inventory check or release qualification was performed for this metadata
-update.
+Historical [2.1.0 preparation](https://github.com/hemsoft-dev/codexbar-ios/issues/568)
+used 2.1.0 build 6 across all fourteen project configurations for the merged
+provider and dashboard changes since shipped 2.0, with the
+[2.1.0 changelog](CHANGELOG.md#210---2026-11-27) and
+[release notes](fastlane/metadata/en-US/release_notes.txt) describing that
+release. Build 6 shipped on December 20, 2026
+([#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)).
 
 Franz also [confirmed lifetime Pro on his production iPhone after the cutoff](https://github.com/hemsoft-dev/codexbar-ios/issues/470#issuecomment-6551367292)
 on October 31 at 8:37 PM EDT. This is a human-reported result without a
@@ -681,8 +691,10 @@ The submitted 2.0 [description](fastlane/metadata/en-US/description.txt),
 on October 22, including the 1,845-character What's New text. The linked
 working files now include later preparation; release notes were aligned to
 Unreleased 2.0.1 in [PR #539](https://github.com/hemsoft-dev/codexbar-ios/pull/539).
-The current draft now covers Unreleased 2.1.0 under
-[#568](https://github.com/hemsoft-dev/codexbar-ios/issues/568). These working
+The working `release_notes.txt` file was later updated and shipped with 2.1.0
+([#613](https://github.com/hemsoft-dev/codexbar-ios/issues/613)) and remains
+at the shipped 2.1.0 text until 2.2.0 notes are drafted
+([#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)). These working
 files are not a snapshot of live metadata. The description includes Apple's
 [standard EULA](https://www.apple.com/legal/internet-services/itunes/dev/stdeula/)
 and the public [privacy policy](https://github.com/hemsoft-dev/codexbar-ios/blob/main/PRIVACY.md).

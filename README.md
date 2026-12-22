@@ -44,17 +44,17 @@ The Windows reference implementation is checked out beside this repo at:
 
 ## Release preparation
 
-Version 2.0.0 build 5 is the last recorded public App Store release, observed
-on October 23, 2026. Its source is tagged
-[`v2.0.0-build5`](https://github.com/hemsoft-dev/codexbar-ios/tree/v2.0.0-build5).
-Version **2.1.0 build 6** was submitted for App Review on November 27, 2026
-and is waiting for review. It is set to manual release, so it reaches the App
-Store only when the owner releases it after approval. Its source is tagged
-[`v2.1.0-build6-rc2`](https://github.com/hemsoft-dev/codexbar-ios/tree/v2.1.0-build6-rc2).
-See the [changelog](CHANGELOG.md#210---2026-11-27), the submitted
-[release notes](fastlane/metadata/en-US/release_notes.txt) and the
-[App Store tracker](APP-STORE.md#codexbar-210-release-preparation) for what
-was qualified and what was not.
+Version **2.1.0 build 6** is the current public App Store release, released
+December 20, 2026 (6:53 PM EST, Free, verified via Apple's public App Store
+lookup on December 22, 2026). Its source is tagged
+[`v2.1.0-build6`](https://github.com/hemsoft-dev/codexbar-ios/tree/v2.1.0-build6)
+(same commit as
+[`v2.1.0-build6-rc2`](https://github.com/hemsoft-dev/codexbar-ios/tree/v2.1.0-build6-rc2)).
+Development source on `main` is **2.2.0 build 7, Unreleased**. See the
+[2.2.0 changelog](CHANGELOG.md#220---unreleased), the
+[2.1.0 changelog](CHANGELOG.md#210---2026-11-27), the shipped 2.1.0
+[release notes](fastlane/metadata/en-US/release_notes.txt), and the
+[App Store tracker](APP-STORE.md#codexbar-220-development).
 
 ## Local validation
 
