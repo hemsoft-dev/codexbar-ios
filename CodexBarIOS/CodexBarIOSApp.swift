@@ -40,6 +40,11 @@ struct CodexBarIOSApp: App {
             _appUpdateController = StateObject(wrappedValue: fixtures.appUpdateController)
             _githubStatusPreferences = StateObject(wrappedValue: fixtures.statusPreferences)
             _githubStatusMonitor = StateObject(wrappedValue: fixtures.statusMonitor)
+            if fixtures.isNativeTestHost {
+                LaunchWebKitGate.shared.release()
+            } else {
+                LaunchWebKitGate.shared.hold()
+            }
             return
         }
         #endif
@@ -107,6 +112,7 @@ struct CodexBarIOSApp: App {
             ))
             _configurationStore = StateObject(wrappedValue: configurationStore)
             _historyStore = StateObject(wrappedValue: historyStore)
+            LaunchWebKitGate.shared.release()
             return
         }
         #endif
@@ -125,6 +131,7 @@ struct CodexBarIOSApp: App {
         _bootstrapCoordinator = StateObject(wrappedValue: OpenCodeZenBootstrapCoordinator(
             configurationStore: configurationStore
         ))
+        LaunchWebKitGate.shared.hold()
     }
 
     var body: some Scene {
@@ -341,12 +348,13 @@ private enum DebugUsageAlertMode {
 #endif
 
 extension CodexBarIOSApp {
-    /// Starts purchase entitlement loading before launch-time website-data cleanup so the first
-    /// purchase read does not wait behind retired-Google or unused-Antigravity cleanup, while
-    /// still running cleanup after `cleanupDelayCap` if entitlement startup stalls.
+    /// Starts purchase entitlement loading before launch-time website-data cleanup and releases
+    /// `webKitGate` once entitlement startup finishes or `cleanupDelayCap` elapses, so neither
+    /// cleanup nor a cached-Pro Antigravity refresh starts WebKit before the first purchase read.
     @MainActor
     static func runLaunchSequence(
         cleanupDelayCap: Duration = .seconds(15),
+        webKitGate: LaunchWebKitGate = .shared,
         startEntitlement: @escaping @MainActor () async -> Void,
         removeWebsiteData: @escaping @MainActor () async -> Void
     ) async {
@@ -364,6 +372,7 @@ extension CodexBarIOSApp {
                 return
             }
             guard !Task.isCancelled, !cleanupState.cancelled, cleanupState.task == nil else { return }
+            webKitGate.release()
             cleanupState.task = Task { @MainActor in
                 await removeWebsiteData()
             }
@@ -375,11 +384,13 @@ extension CodexBarIOSApp {
             deadlineTask.cancel()
             Task { @MainActor in
                 cleanupState.cancelled = true
+                webKitGate.release()
                 cleanupState.task?.cancel()
             }
         }
 
         deadlineTask.cancel()
+        webKitGate.release()
         guard !Task.isCancelled else {
             cleanupState.task?.cancel()
             return

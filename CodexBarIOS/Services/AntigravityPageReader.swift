@@ -118,25 +118,83 @@ final class AntigravityCaptureReceiver: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// Holds launch-time WebKit reads until `ProEntitlement.start()` finishes (or its fallback deadline elapses),
+/// so neither website-data cleanup nor a cached-Pro Antigravity refresh starts WebKit before the first purchase read.
+@MainActor
+public final class LaunchWebKitGate {
+    public static let shared = LaunchWebKitGate()
+
+    private var isHolding = false
+    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    public init() {}
+
+    /// Arms the gate before SwiftUI child `.task` modifiers run.
+    public func hold() {
+        isHolding = true
+    }
+
+    /// Opens the gate and resumes any waiting reads.
+    public func release() {
+        isHolding = false
+        let pending = waiters
+        waiters.removeAll()
+        for continuation in pending.values {
+            continuation.resume()
+        }
+    }
+
+    /// Waits while the gate is held; returns immediately once open and respects task cancellation.
+    public func waitUntilOpen() async throws {
+        guard isHolding else { return }
+        try Task.checkCancellation()
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if !isHolding {
+                    continuation.resume()
+                } else if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    waiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                if let continuation = self.waiters.removeValue(forKey: id) {
+                    continuation.resume(throwing: CancellationError())
+                }
+            }
+        }
+    }
+}
+
 /// Reads usage without showing the page. One read runs at a time.
 public final class WebKitAntigravityPageReader: AntigravityPageReading {
     private let firstAttemptTimeout: Duration
     private let laterAttemptTimeout: Duration
     private let profileGrace: Duration
+    private let launchGate: LaunchWebKitGate?
 
     /// On the owner's phone a wide page reported quota 1 to 3 seconds after it was opened. The limits leave room
     /// for a slow connection.
     public init(
         firstAttemptTimeout: Duration = .seconds(30), laterAttemptTimeout: Duration = .seconds(15),
-        profileGrace: Duration = .milliseconds(1500)
+        profileGrace: Duration = .milliseconds(1500), launchGate: LaunchWebKitGate? = nil
     ) {
         self.firstAttemptTimeout = firstAttemptTimeout
         self.laterAttemptTimeout = laterAttemptTimeout
         self.profileGrace = profileGrace
+        self.launchGate = launchGate
     }
 
     public func read(marker: AntigravityWebSessionMarker) async throws -> AntigravityPageCapture {
-        try await AntigravityReadQueue.shared.run { [firstAttemptTimeout, laterAttemptTimeout, profileGrace] in
+        try await AntigravityReadQueue.shared.run { [firstAttemptTimeout, laterAttemptTimeout, profileGrace, launchGate] in
+            guard AntigravityHiddenPageLoad.isAppOnScreen else {
+                AntigravityGateDiagnostics.record("read.skipped app-not-active")
+                throw AntigravityReadError.appNotActive
+            }
+            try await (launchGate ?? .shared).waitUntilOpen()
             guard AntigravityHiddenPageLoad.isAppOnScreen else {
                 AntigravityGateDiagnostics.record("read.skipped app-not-active")
                 throw AntigravityReadError.appNotActive
