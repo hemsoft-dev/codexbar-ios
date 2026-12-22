@@ -683,3 +683,18 @@ contains or touches any of the four accepted findings or their consumers, and
 no new credential, storage, or network boundary is introduced. This renewal is
 a source review, not a new CodeQL run.
 ([#621](https://github.com/hemsoft-dev/codexbar-ios/issues/621))
+
+## December 22 source review for Watch circular provider icons and background refresh (#617)
+
+Reviewed commit `5f50378ca0d24df0abd2ddfd5a57cc77a3aa0ddb` binds source snapshot
+`5bcd2eac41449e5548e6d83d2c2c6464ef5d394648633dd286d94b3a355b3bc7`. Production
+Swift changed in `CodexBarIOS/Shared/WatchComplicationSupport.swift`,
+`CodexBarWatchWidget/WatchComplicationViews.swift`,
+`CodexBarWatch/CodexBarWatchApp.swift`,
+`CodexBarWatch/WatchConnectivityStore.swift`, and
+`CodexBarIOS/Services/WatchSnapshotCoordinator.swift`. None of those files
+contains or touches any of the four accepted findings or their consumers, and
+the priority `transferCurrentComplicationUserInfo` path sends the same
+credential-free `WatchDashboardSnapshot` application context already sent over
+`updateApplicationContext`. This renewal is a source review, not a new CodeQL
+run. ([#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617))
