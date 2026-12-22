@@ -459,7 +459,7 @@ public struct WatchDashboardSnapshot: Codable, Equatable, Sendable {
                         remainingFraction: metric.remainingFraction,
                         exactValue: metric.exactValue,
                         severity: metric.severity,
-                        resetText: metric.resetText,
+                        resetText: metric.resetsAt == nil ? metric.resetText : nil,
                         resetsAt: metric.resetsAt,
                         resetDisplayStyle: metric.resetDisplayStyle,
                         fetchedAt: nil,

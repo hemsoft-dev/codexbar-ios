@@ -489,12 +489,15 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
     private var snapshotNeededHandler: (@MainActor (_ force: Bool) -> Void)?
     private var deduplicator = WatchSnapshotDeduplicator()
     private var lastComplicationDisplayData: Data?
+    private var retriedComplicationDisplayData: Data?
+    private var complicationRetryTask: Task<Void, Never>?
     private weak var latestComplicationTransfer: WCSessionUserInfoTransfer?
     private var latestSnapshot: WatchDashboardSnapshot?
     private let publicationStore: PhoneWatchPublicationStore
     private let sendApplicationContext: (([String: Any]) throws -> Void)?
     private let sendComplicationUserInfo: (([String: Any]) -> Void)?
     private let canSendComplicationUserInfo: (() -> Bool)?
+    private let complicationRetryDelay: Duration
 
     var retainedSnapshot: WatchDashboardSnapshot? { publicationStore.snapshot }
 
@@ -504,6 +507,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
         sendApplicationContext: (([String: Any]) throws -> Void)? = nil,
         sendComplicationUserInfo: (([String: Any]) -> Void)? = nil,
         canSendComplicationUserInfo: (() -> Bool)? = nil,
+        complicationRetryDelay: Duration = .seconds(5),
         initialApplicationContext: [String: Any]? = nil
     ) {
         self.session = session
@@ -513,6 +517,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
         self.sendApplicationContext = sendApplicationContext
         self.sendComplicationUserInfo = sendComplicationUserInfo
         self.canSendComplicationUserInfo = canSendComplicationUserInfo
+        self.complicationRetryDelay = complicationRetryDelay
         super.init()
     }
 
@@ -614,6 +619,11 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
                 sentAnything = true
             }
             if shouldAttemptPriorityTransfer, deliverComplicationUpdateIfEligible(context) {
+                complicationRetryTask?.cancel()
+                complicationRetryTask = nil
+                if complicationDisplayData != retriedComplicationDisplayData {
+                    retriedComplicationDisplayData = nil
+                }
                 lastComplicationDisplayData = complicationDisplayData
                 sentAnything = true
             }
@@ -627,9 +637,36 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
     }
 
     func handleComplicationTransferDidFinish(failed: Bool) {
-        guard failed else { return }
+        guard failed else {
+            complicationRetryTask?.cancel()
+            complicationRetryTask = nil
+            retriedComplicationDisplayData = nil
+            return
+        }
+        let failedData = lastComplicationDisplayData
         lastComplicationDisplayData = nil
         phoneWatchConnectivityLogger.notice("Priority complication transfer failed; cleared dedupe state for retry")
+        guard let failedData, retriedComplicationDisplayData != failedData else { return }
+        retriedComplicationDisplayData = failedData
+        complicationRetryTask?.cancel()
+        let delay = complicationRetryDelay
+        complicationRetryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self, let snapshot = self.latestSnapshot else { return }
+            _ = self.publish(snapshot, force: false)
+        }
+    }
+
+    func handleActiveWatchDidChange() {
+        complicationRetryTask?.cancel()
+        complicationRetryTask = nil
+        lastComplicationDisplayData = nil
+        retriedComplicationDisplayData = nil
+        latestComplicationTransfer = nil
     }
 
     private var isComplicationTransferEligible: Bool {
@@ -735,13 +772,14 @@ extension PhoneWatchConnectivityCoordinator: WCSessionDelegate {
         didFinish userInfoTransfer: WCSessionUserInfoTransfer,
         error: Error?
     ) {
-        guard userInfoTransfer.isCurrentComplicationInfo, error != nil else { return }
+        guard userInfoTransfer.isCurrentComplicationInfo else { return }
         let failedTransferID = ObjectIdentifier(userInfoTransfer)
+        let didFail = error != nil
         Task { @MainActor [weak self] in
             guard let self else { return }
             if self.latestComplicationTransfer.map(ObjectIdentifier.init) == failedTransferID
                 || self.latestComplicationTransfer == nil {
-                self.handleComplicationTransferDidFinish(failed: true)
+                self.handleComplicationTransferDidFinish(failed: didFail)
             }
         }
     }
@@ -755,7 +793,10 @@ extension PhoneWatchConnectivityCoordinator: WCSessionDelegate {
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
 
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
-        session.activate()
+        Task { @MainActor [weak self] in
+            self?.handleActiveWatchDidChange()
+            self?.session?.activate()
+        }
     }
 }
 #else
