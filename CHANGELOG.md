@@ -4,14 +4,22 @@ Notable changes to CodexBar are documented here. Entries describe shipped app
 behavior; development-only changes are listed separately when they affect
 building, testing, or releasing the app.
 
-## Unreleased
+## 2.2.0 - Unreleased
 
-No changes yet.
+### Developer Experience
+
+- Record the CodexBar 2.1.0 build 6 App Store release (December 20, 2026) and
+  advance all fourteen Xcode configurations to development version 2.2.0 build
+  7.
+  ([#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618))
 
 ## 2.1.0 - 2026-11-27
 
-Build 6 was submitted for App Review on November 27, 2026 with manual release.
-The date above is the submission date; distribution is tracked in the
+Build 6 was submitted for App Review on November 27, 2026 with manual release
+and released on the App Store on December 20, 2026 (6:53 PM EST, Free, verified
+via Apple's public App Store lookup on December 22, 2026; tagged
+`v2.1.0-build6` and `v2.1.0-build6-rc2`). The heading date is the submission
+date; distribution is tracked in the
 [release tracker](APP-STORE.md#codexbar-210-release-preparation).
 
 ### Added
