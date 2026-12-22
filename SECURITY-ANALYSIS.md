@@ -702,14 +702,17 @@ run. ([#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617))
 
 ## December 22 source review for Pro entitlement launch ordering (#612)
 
-Reviewed commit `4bb8f2c6479ce916cc7e02a70936c9343b737b18` binds source snapshot
-`00a978d53b4c0e19d70cff6a1ed20374a1a586e9c8442d19937b144a8d000912`. Production
-Swift changed only in `CodexBarIOS/CodexBarIOSApp.swift`, reordering the
-launch `.task` so `ProEntitlement.start()` runs before
+Reviewed commit `61abd922dbf41444e6e86487606fe8fac16335b8` binds source snapshot
+`c889cdc3f5502b5f2adb78be84d039777ec6a7e098733118477b1f980e1a8911`. Production
+Swift changed only in `CodexBarIOS/CodexBarIOSApp.swift` and
+`CodexBarIOS/Services/AntigravityPageReader.swift`: reordering the launch
+`.task` so `ProEntitlement.start()` runs before
 `removeWebsiteDataNoAccountUses()` (with a bounded 15-second fallback so
-cleanup still runs once per launch if StoreKit stalls). That file does not
-contain or touch any of the four accepted findings or their consumers, and no
-new credential, storage, or network boundary is introduced. This renewal is a
-source review, not a new CodeQL run.
+cleanup still runs once per launch if StoreKit stalls), and holding
+`WebKitAntigravityPageReader` behind `LaunchWebKitGate` until that startup
+completes or the fallback elapses. Neither file contains or touches any of the
+four accepted findings or their consumers, and no new credential, storage, or
+network boundary is introduced. This renewal is a source review, not a new
+CodeQL run.
 ([#612](https://github.com/hemsoft-dev/codexbar-ios/issues/612))
 
