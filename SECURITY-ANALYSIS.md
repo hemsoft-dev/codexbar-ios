@@ -686,8 +686,8 @@ a source review, not a new CodeQL run.
 
 ## December 22 source review for Watch circular provider icons and background refresh (#617)
 
-Reviewed commit `decc2c326a32aeaf4fd928300475988f78e5a6a1` binds source snapshot
-`87279536d7e6f6b3001afc714e494b2c426a804a18bf4fea20ef81c1630f0acb`. Production
+Reviewed commit `fc9dd6040f2162fc2499e14ea720433f73d01f1a` binds source snapshot
+`114f5acb416299e57d1b939446c0c1a4e5ff368050d2d28219ed56247a451583`. Production
 Swift changed in `CodexBarIOS/Shared/WatchComplicationSupport.swift`,
 `CodexBarIOS/Shared/WatchDashboardSnapshot.swift`,
 `CodexBarWatchWidget/WatchComplicationViews.swift`,
