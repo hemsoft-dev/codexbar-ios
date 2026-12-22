@@ -221,14 +221,13 @@ source on `main` is **2.2.0 build 7 (`Unreleased`)** across all fourteen active
 project configurations. The earlier 2.0 launch sequence and 2.1.0 preparation
 notes below are retained history.
 
-[Next-version preparation](https://github.com/hemsoft-dev/codexbar-ios/issues/568)
-uses 2.1.0 for the merged provider and dashboard changes since shipped 2.0.
-All fourteen active project configurations retain build 6. The
-[changelog](CHANGELOG.md#210---2026-11-27) and local
-[draft release notes](fastlane/metadata/en-US/release_notes.txt) describe this
-development source. Build 6 is retained from the prior preparation. No new
-upload-inventory check or release qualification was performed for this metadata
-update.
+Historical [2.1.0 preparation](https://github.com/hemsoft-dev/codexbar-ios/issues/568)
+used 2.1.0 build 6 across all fourteen project configurations for the merged
+provider and dashboard changes since shipped 2.0, with the
+[2.1.0 changelog](CHANGELOG.md#210---2026-11-27) and
+[release notes](fastlane/metadata/en-US/release_notes.txt) describing that
+release. Build 6 shipped on December 20, 2026
+([#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)).
 
 Franz also [confirmed lifetime Pro on his production iPhone after the cutoff](https://github.com/hemsoft-dev/codexbar-ios/issues/470#issuecomment-6551367292)
 on October 31 at 8:37 PM EDT. This is a human-reported result without a
