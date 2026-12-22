@@ -341,15 +341,59 @@ private enum DebugUsageAlertMode {
 #endif
 
 extension CodexBarIOSApp {
-    /// Runs purchase entitlement startup before website-data cleanup so the first purchase read never waits
-    /// behind WebKit startup or competes with WebKit's network/certificate checks.
+    /// Starts purchase entitlement loading before launch-time website-data cleanup so the first
+    /// purchase read does not wait behind retired-Google or unused-Antigravity cleanup, while
+    /// still running cleanup after `cleanupDelayCap` if entitlement startup stalls.
     @MainActor
     static func runLaunchSequence(
-        startEntitlement: () async -> Void,
-        removeWebsiteData: () async -> Void
+        cleanupDelayCap: Duration = .seconds(15),
+        startEntitlement: @escaping @MainActor () async -> Void,
+        removeWebsiteData: @escaping @MainActor () async -> Void
     ) async {
-        await startEntitlement()
-        await removeWebsiteData()
+        @MainActor
+        final class CleanupState {
+            var task: Task<Void, Never>?
+            var cancelled = false
+        }
+
+        let cleanupState = CleanupState()
+        let deadlineTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: cleanupDelayCap)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, !cleanupState.cancelled, cleanupState.task == nil else { return }
+            cleanupState.task = Task { @MainActor in
+                await removeWebsiteData()
+            }
+        }
+
+        await withTaskCancellationHandler {
+            await startEntitlement()
+        } onCancel: {
+            deadlineTask.cancel()
+            Task { @MainActor in
+                cleanupState.cancelled = true
+                cleanupState.task?.cancel()
+            }
+        }
+
+        deadlineTask.cancel()
+        guard !Task.isCancelled else {
+            cleanupState.task?.cancel()
+            return
+        }
+
+        if let cleanupTask = cleanupState.task {
+            await withTaskCancellationHandler {
+                await cleanupTask.value
+            } onCancel: {
+                cleanupTask.cancel()
+            }
+        } else {
+            await removeWebsiteData()
+        }
     }
 
     @MainActor

@@ -315,18 +315,67 @@ final class AntigravityAccountTests: XCTestCase {
 
     @MainActor
     func testLaunchSequenceStartsEntitlementBeforeWebsiteDataCleanup() async {
-        var events: [String] = []
+        @MainActor
+        final class Recorder {
+            var events: [String] = []
+        }
+
+        let recorder = Recorder()
         await CodexBarIOSApp.runLaunchSequence(
             startEntitlement: {
-                events.append("entitlement-start-begin")
+                recorder.events.append("entitlement-start-begin")
                 await Task.yield()
-                events.append("entitlement-start-end")
+                recorder.events.append("entitlement-start-end")
             },
             removeWebsiteData: {
-                events.append("website-data-cleanup")
+                recorder.events.append("website-data-cleanup")
             }
         )
-        XCTAssertEqual(events, ["entitlement-start-begin", "entitlement-start-end", "website-data-cleanup"])
+        XCTAssertEqual(recorder.events, ["entitlement-start-begin", "entitlement-start-end", "website-data-cleanup"])
+    }
+
+    @MainActor
+    func testLaunchSequenceRunsWebsiteDataCleanupOnceWhenEntitlementStalls() async {
+        @MainActor
+        final class StallHarness {
+            var events: [String] = []
+            var releaseEntitlement: CheckedContinuation<Void, Never>?
+            var notifyCleanupFinished: CheckedContinuation<Void, Never>?
+        }
+
+        let harness = StallHarness()
+        let sequenceTask = Task { @MainActor in
+            await CodexBarIOSApp.runLaunchSequence(
+                cleanupDelayCap: .milliseconds(50),
+                startEntitlement: {
+                    harness.events.append("entitlement-start-begin")
+                    await withCheckedContinuation { continuation in
+                        harness.releaseEntitlement = continuation
+                    }
+                    harness.events.append("entitlement-start-end")
+                },
+                removeWebsiteData: {
+                    harness.events.append("website-data-cleanup")
+                    harness.notifyCleanupFinished?.resume()
+                    harness.notifyCleanupFinished = nil
+                }
+            )
+        }
+
+        await withCheckedContinuation { continuation in
+            if harness.events.contains("website-data-cleanup") {
+                continuation.resume()
+            } else {
+                harness.notifyCleanupFinished = continuation
+            }
+        }
+
+        XCTAssertEqual(harness.events, ["entitlement-start-begin", "website-data-cleanup"])
+        harness.releaseEntitlement?.resume()
+        harness.releaseEntitlement = nil
+
+        await sequenceTask.value
+        XCTAssertEqual(harness.events, ["entitlement-start-begin", "website-data-cleanup", "entitlement-start-end"])
     }
 }
 
