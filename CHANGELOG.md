@@ -4,7 +4,11 @@ Notable changes to CodexBar are documented here. Entries describe shipped app
 behavior; development-only changes are listed separately when they affect
 building, testing, or releasing the app.
 
-## 2.2.0 - Unreleased
+## 2.2.0 - 2026-12-22
+
+Release candidate for build 7, tracked in
+[APP-STORE.md](APP-STORE.md#codexbar-220-release-preparation) and
+[#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625).
 
 ### Added
 
@@ -17,14 +21,13 @@ building, testing, or releasing the app.
 ### Fixed
 
 - CodexBar now reads your purchases at launch before cleaning up old website
-  data, so Pro access no longer waits behind WebKit startup.
+  data or starting cached-Pro Antigravity web refreshes, so Pro access no
+  longer waits behind WebKit startup.
   ([#612](https://github.com/hemsoft-dev/codexbar-ios/issues/612))
 
 - Apple Watch complications now receive refreshed usage snapshots from the
   paired iPhone in the background without requiring a tap to open the Watch
-  app: the Watch app activates WatchConnectivity in its app initializer and
-  handles background WatchConnectivity wakes, and the iPhone sends priority
-  complication updates when usage changes.
+  app.
   ([#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617))
 
 - Antigravity refreshes now open Google's updated Usage settings screen

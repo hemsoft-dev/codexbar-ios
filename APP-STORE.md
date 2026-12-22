@@ -4,18 +4,53 @@ This document tracks the work required to ship CodexBar for iOS and iPadOS throu
 
 Status last reviewed: December 22, 2026
 
-## CodexBar 2.2.0 development
+## CodexBar 2.2.0 release preparation
 
-Reconciled December 22, 2026 under
-[#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618).
+Prepared December 22, 2026 under
+[#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625), which is the
+release ledger. Mode is **Prepare**: nothing is uploaded and nothing in App
+Store Connect is modified until qualification passes and Franz approves the
+final copy, upload, and submission policy.
+
+### Boundary (2.2.0)
 
 | Item | Value | Evidence |
 | --- | --- | --- |
-| Live version | 2.1.0 build 6, public since December 20, 2026 (6:53 PM EST / `2026-12-20T23:53:37Z`) | Apple's public lookup (`https://itunes.apple.com/lookup?bundleId=com.hemsoft.CodexBarIOS`) on December 22, 2026 reports `2.1.0`, Free |
+| Live version | 2.1.0 build 6, public since December 20, 2026 (6:53 PM EST / `2026-12-20T23:53:37Z`) | Apple's public lookup (`https://itunes.apple.com/lookup?bundleId=com.hemsoft.CodexBarIOS&country=us`) on December 22, 2026 reports `2.1.0`, Free |
 | Live source | `ab22e84c3ce794243b215005561035959e56c255`, tags `v2.1.0-build6` and `v2.1.0-build6-rc2` | [Upload, review preparation and submission](#upload-review-preparation-and-submission) |
-| Development source | 2.2.0 build 7 (`Unreleased`), all fourteen project configurations | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.0 changelog](CHANGELOG.md#220---unreleased) |
-| Local release notes | Retained at shipped 2.1.0 copy until 2.2.0 customer-visible changes are drafted | [release_notes.txt](fastlane/metadata/en-US/release_notes.txt) |
-| App Store Connect | No fresh App Store Connect API readback or write performed for 2.2.0 | Release preparation, upload, and submission are separate owner-approved steps |
+| App Store Connect | Read on December 22, 2026 (read-only GET): `2.1.0` `READY_FOR_SALE` (`MANUAL`), no `2.2.0` version, latest build `6` (`VALID`), no build `7` | [#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625) |
+| Candidate | 2.2.0 build 7 across all fourteen project configurations (`CodexBarIOS`, `CodexBarIOSWidget`, `CodexBarWatch`, `CodexBarWatchWidget`, and test targets) | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.0 changelog](CHANGELOG.md#220---2026-12-22) |
+| Audited changes | Five feature/housekeeping PRs since `v2.1.0-build6`: [#619](https://github.com/hemsoft-dev/codexbar-ios/pull/619), [#620](https://github.com/hemsoft-dev/codexbar-ios/pull/620), [#622](https://github.com/hemsoft-dev/codexbar-ios/pull/622), [#623](https://github.com/hemsoft-dev/codexbar-ios/pull/623), [#624](https://github.com/hemsoft-dev/codexbar-ios/pull/624) (plus 2.1.0 ledger PRs #610, #611, #614, #615) | `git log v2.1.0-build6..80467055 --oneline` |
+
+### What's New and its sources (2.2.0)
+
+The text is [release_notes.txt](fastlane/metadata/en-US/release_notes.txt),
+727 characters of Apple's 4,000 limit.
+
+| Paragraph | Changelog entries |
+| --- | --- |
+| Provider icons on circular Apple Watch complications | [#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617) |
+| Background Apple Watch complication updates without tapping | [#617](https://github.com/hemsoft-dev/codexbar-ios/issues/617) |
+| Antigravity Usage settings screen fix | [#621](https://github.com/hemsoft-dev/codexbar-ios/issues/621) |
+| Pro entitlement read before launch website-data cleanup | [#612](https://github.com/hemsoft-dev/codexbar-ios/issues/612) |
+
+Developer Experience entries ([#616](https://github.com/hemsoft-dev/codexbar-ios/issues/616)
+and [#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)) are
+excluded from What's New. The
+[promotional text](fastlane/metadata/en-US/promotional_text.txt) (163 of 170
+characters), [description](fastlane/metadata/en-US/description.txt) (3,017
+characters), and
+[review notes](fastlane/metadata/review_information/notes.txt) (3,799 of 4,000
+characters) remain accurate and unchanged for 2.2.0. Public screenshots are
+unchanged.
+
+### On-device pre-check (2.2.0)
+
+On December 22, 2026, Franz installed build 7 (`80467055`) on `Hemsoft iPhone`
+(iPhone 17 Pro Max, iOS 27.2.1) and confirmed it worked before requesting the
+2.2.0 App Store submission. Qualification gate results and Release archive
+receipts are tracked on
+[#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625).
 
 ## CodexBar 2.1.0 release preparation
 
@@ -55,7 +90,7 @@ on November 25 without it.
 
 ### What's New and its sources
 
-The text is [release_notes.txt](fastlane/metadata/en-US/release_notes.txt),
+At `v2.1.0-build6`, the text in `fastlane/metadata/en-US/release_notes.txt` was
 1,906 characters of Apple's 4,000.
 
 | Paragraph | Changelog entries |
@@ -216,17 +251,17 @@ those records. A separate November 15 public-page observation is recorded
 below; no fresh App Store Connect observation was performed.
 As of December 22, 2026, **2.1.0 build 6** is live on the App Store (released
 December 20, 2026 at 6:53 PM EST, Free, verified via Apple's public lookup;
-[#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)). Development
-source on `main` is **2.2.0 build 7 (`Unreleased`)** across all fourteen active
-project configurations. The earlier 2.0 launch sequence and 2.1.0 preparation
-notes below are retained history.
+[#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)). The active
+release candidate on `main` is **2.2.0 build 7** across all fourteen project
+configurations ([#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625)).
+The earlier 2.0 launch sequence and 2.1.0 preparation notes below are retained
+history.
 
 Historical [2.1.0 preparation](https://github.com/hemsoft-dev/codexbar-ios/issues/568)
 used 2.1.0 build 6 across all fourteen project configurations for the merged
 provider and dashboard changes since shipped 2.0, with the
-[2.1.0 changelog](CHANGELOG.md#210---2026-11-27) and
-[release notes](fastlane/metadata/en-US/release_notes.txt) describing that
-release. Build 6 shipped on December 20, 2026
+[2.1.0 changelog](CHANGELOG.md#210---2026-11-27) describing that release.
+Build 6 shipped on December 20, 2026
 ([#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)).
 
 Franz also [confirmed lifetime Pro on his production iPhone after the cutoff](https://github.com/hemsoft-dev/codexbar-ios/issues/470#issuecomment-6551367292)
@@ -692,9 +727,9 @@ on October 22, including the 1,845-character What's New text. The linked
 working files now include later preparation; release notes were aligned to
 Unreleased 2.0.1 in [PR #539](https://github.com/hemsoft-dev/codexbar-ios/pull/539).
 The working `release_notes.txt` file was later updated and shipped with 2.1.0
-([#613](https://github.com/hemsoft-dev/codexbar-ios/issues/613)) and remains
-at the shipped 2.1.0 text until 2.2.0 notes are drafted
-([#618](https://github.com/hemsoft-dev/codexbar-ios/issues/618)). These working
+([#613](https://github.com/hemsoft-dev/codexbar-ios/issues/613)) and now holds
+the 2.2.0 release notes
+([#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625)). These working
 files are not a snapshot of live metadata. The description includes Apple's
 [standard EULA](https://www.apple.com/legal/internet-services/itunes/dev/stdeula/)
 and the public [privacy policy](https://github.com/hemsoft-dev/codexbar-ios/blob/main/PRIVACY.md).
