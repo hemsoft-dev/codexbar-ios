@@ -46,6 +46,9 @@ enum AntigravityGateDiagnostics {
             .map(function (e) { return e.getAttribute('aria-label').slice(0, 30); }),
           dialogs: document.querySelectorAll('[role=dialog]').length,
           hasUsageScreen: document.querySelector('[data-testid="models-quota-section"]') !== null
+            || Array.prototype.some.call(document.querySelectorAll('h1,h2,h3,[role=heading]'), function (e) {
+              return (e.innerText || '').trim() === 'Usage';
+            })
             || document.body.innerText.indexOf('Model Quota') >= 0
             || document.body.innerText.indexOf('Models & Usage') >= 0,
           hasQuotaRows: document.body.innerText.indexOf('Weekly Limit') >= 0
