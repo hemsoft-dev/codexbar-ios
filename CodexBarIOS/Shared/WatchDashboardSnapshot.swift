@@ -434,6 +434,86 @@ public struct WatchDashboardSnapshot: Codable, Equatable, Sendable {
         )
     }
 
+    /// Canonical encoding excluding refresh and reset timestamps (`generatedAt`, `proAccessEffectiveAt`,
+    /// account/metric `fetchedAt`, `resetText`, and `resetsAt`) so unchanged polls and estimated
+    /// countdown jitter still update `applicationContext` without spending the finite daily
+    /// `transferCurrentComplicationUserInfo` budget.
+    public func complicationDisplayData() throws -> Data {
+        let normalizedAccounts = accounts.map { account in
+            WatchAccountSnapshot(
+                id: account.id,
+                legacyAccountIDs: account.legacyAccountIDs ?? [],
+                providerName: account.providerName,
+                accountLabel: account.accountLabel,
+                planIdentifier: account.planIdentifier,
+                planDisplayLabel: account.planDisplayLabel,
+                planAccessibilityLabel: account.planAccessibilityLabel,
+                statusText: account.statusText,
+                fetchedAt: .distantPast,
+                metrics: account.metrics.map { metric in
+                    WatchMetricSnapshot(
+                        id: metric.id,
+                        label: metric.label,
+                        scope: metric.scope,
+                        usedFraction: metric.usedFraction,
+                        remainingFraction: metric.remainingFraction,
+                        exactValue: metric.exactValue,
+                        severity: metric.severity,
+                        resetText: nil,
+                        resetsAt: nil,
+                        resetDisplayStyle: metric.resetDisplayStyle,
+                        fetchedAt: nil,
+                        visualizationStyle: metric.visualizationStyle
+                    )
+                }
+            )
+        }
+        return try Self.encoder.encode(
+            Self(
+                schemaVersion: schemaVersion,
+                generatedAt: .distantPast,
+                refreshIntervalSeconds: refreshIntervalSeconds,
+                accounts: normalizedAccounts,
+                isProLocked: isProLocked,
+                proAccessEndsAt: proAccessEndsAt,
+                proAccessEffectiveAt: nil
+            )
+        )
+    }
+
+    /// Returns whether any metric in `previous` would be visibly stale at `now` while the matching
+    /// metric in `self` is fresh at `now`, so a refresh that clears a stale complication marker
+    /// wakes the Watch even when usage values did not change.
+    public func clearsComplicationStaleness(
+        comparedTo previous: WatchDashboardSnapshot,
+        at now: Date
+    ) -> Bool {
+        let currentAccounts = Dictionary(
+            accounts.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for previousAccount in previous.accounts {
+            guard let currentAccount = currentAccounts[previousAccount.id] else { continue }
+            let currentMetrics = Dictionary(
+                currentAccount.metrics.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for previousMetric in previousAccount.metrics {
+                guard let currentMetric = currentMetrics[previousMetric.id] else { continue }
+                let previousDate = previousMetric.fetchedAt ?? previousAccount.fetchedAt
+                let previousStale = previous.isStale(dataDate: previousDate, at: now)
+                    || previousMetric.resetsAt.map { $0 <= now } == true
+                let currentDate = currentMetric.fetchedAt ?? currentAccount.fetchedAt
+                let currentStale = isStale(dataDate: currentDate, at: now)
+                    || currentMetric.resetsAt.map { $0 <= now } == true
+                if previousStale && !currentStale {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     public func isLocked(at date: Date) -> Bool {
         isProLocked || proAccessEndsAt.map { date >= $0 } == true
     }

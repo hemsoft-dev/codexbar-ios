@@ -153,6 +153,54 @@ enum WatchComplicationAvailability: Equatable, Sendable {
     case value
 }
 
+enum WatchComplicationProviderBadge: Equatable, Sendable {
+    case asset(String)
+    case symbol(String)
+
+    private static let canonicalBadges: [String: WatchComplicationProviderBadge] = [
+        "codex": .asset("WatchCodexGlyph"),
+        "claude": .asset("WatchClaudeGlyph"),
+        "copilot": .asset("WatchCopilotGlyph"),
+        "githubBilling": .symbol("creditcard"),
+        "grok": .symbol("sparkle.magnifyingglass"),
+        "xSubscription": .symbol("x.square"),
+        "openRouter": .asset("WatchOpenRouterGlyph"),
+        "openCodeZen": .asset("WatchOpenCodeZenGlyph"),
+        "moonshot": .asset("WatchMoonshotGlyph"),
+        "cursor": .asset("WatchCursorGlyph"),
+        "museCode": .symbol("music.note"),
+        "antigravityWeb": .symbol("arrow.up.circle"),
+    ]
+
+    private static let displayNameBadges: [(needle: String, badge: WatchComplicationProviderBadge)] = [
+        ("codex", .asset("WatchCodexGlyph")),
+        ("chatgpt", .asset("WatchCodexGlyph")),
+        ("claude", .asset("WatchClaudeGlyph")),
+        ("copilot", .asset("WatchCopilotGlyph")),
+        ("github billing", .symbol("creditcard")),
+        ("grok", .symbol("sparkle.magnifyingglass")),
+        ("x subscription", .symbol("x.square")),
+        ("openrouter", .asset("WatchOpenRouterGlyph")),
+        ("opencode", .asset("WatchOpenCodeZenGlyph")),
+        ("moonshot", .asset("WatchMoonshotGlyph")),
+        ("kimi", .asset("WatchMoonshotGlyph")),
+        ("cursor", .asset("WatchCursorGlyph")),
+        ("muse code", .symbol("music.note")),
+        ("antigravity", .symbol("arrow.up.circle")),
+    ]
+
+    static func resolve(providerID: String?, providerName: String) -> WatchComplicationProviderBadge {
+        if let providerID, let badge = canonicalBadges[providerID] {
+            return badge
+        }
+        let normalizedName = providerName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let match = displayNameBadges.first(where: { normalizedName.contains($0.needle) }) {
+            return match.badge
+        }
+        return .symbol("gauge")
+    }
+}
+
 struct WatchComplicationSample: Equatable, Sendable {
     let availability: WatchComplicationAvailability
     let providerName: String
@@ -164,6 +212,37 @@ struct WatchComplicationSample: Equatable, Sendable {
     let resetText: String?
     let freshnessText: String
     let isStale: Bool
+    let providerID: String?
+
+    init(
+        availability: WatchComplicationAvailability,
+        providerName: String,
+        accountLabel: String,
+        metricLabel: String,
+        exactValue: String,
+        usedFraction: Double?,
+        severity: WatchMetricSeverity,
+        resetText: String?,
+        freshnessText: String,
+        isStale: Bool,
+        providerID: String? = nil
+    ) {
+        self.availability = availability
+        self.providerName = providerName
+        self.accountLabel = accountLabel
+        self.metricLabel = metricLabel
+        self.exactValue = exactValue
+        self.usedFraction = usedFraction
+        self.severity = severity
+        self.resetText = resetText
+        self.freshnessText = freshnessText
+        self.isStale = isStale
+        self.providerID = providerID
+    }
+
+    var providerBadge: WatchComplicationProviderBadge {
+        WatchComplicationProviderBadge.resolve(providerID: providerID, providerName: providerName)
+    }
 
     static let lockedMessage = "Unlock the watch app with CodexBar Pro on iPhone"
 
@@ -296,6 +375,7 @@ struct WatchComplicationResolver {
             at: date
         )
 
+        let resolvedProviderID = account.id.split(separator: ".").first.map(String.init)
         return WatchComplicationSample(
             availability: .value,
             providerName: account.providerName,
@@ -312,7 +392,8 @@ struct WatchComplicationResolver {
                 includesMinutesBeyondFinalHour: false
             ),
             freshnessText: Self.freshnessText(fetchedAt, now: date),
-            isStale: isStale
+            isStale: isStale,
+            providerID: resolvedProviderID
         )
     }
 

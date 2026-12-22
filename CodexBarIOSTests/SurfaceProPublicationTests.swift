@@ -641,6 +641,162 @@ final class SurfaceProPublicationTests: XCTestCase {
         XCTAssertEqual(shared.load()?.proAccessEndsAt, deadline)
     }
 
+    @MainActor
+    func testPhoneWatchCoordinatorSendsPriorityComplicationTransferOnlyOnSemanticChange() async throws {
+        let suiteName = "PhoneWatchComplicationTransferTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var contextPayloads: [[String: Any]] = []
+        var complicationPayloads: [[String: Any]] = []
+        var cancelCount = 0
+        var complicationEligible = true
+        let coordinator = PhoneWatchConnectivityCoordinator(
+            session: nil,
+            defaults: defaults,
+            sendApplicationContext: { contextPayloads.append($0) },
+            sendComplicationUserInfo: { complicationPayloads.append($0) },
+            cancelComplicationUserInfoTransfers: { cancelCount += 1 },
+            canSendComplicationUserInfo: { complicationEligible },
+            complicationRetryDelay: .milliseconds(15)
+        )
+
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let deadline = now.addingTimeInterval(86_400)
+        let resetsAt = now.addingTimeInterval(7_200)
+        func snapshot(
+            at offset: TimeInterval,
+            used: Double,
+            resetText: String,
+            resetsAt: Date = resetsAt,
+            metricFetchedAt: Date? = nil
+        ) -> WatchDashboardSnapshot {
+            let timestamp = now.addingTimeInterval(offset)
+            return WatchDashboardSnapshot(
+                generatedAt: timestamp,
+                refreshIntervalSeconds: 300,
+                accounts: [
+                    WatchAccountSnapshot(
+                        id: "codex.primary",
+                        providerName: "ChatGPT / Codex",
+                        accountLabel: "Primary",
+                        fetchedAt: timestamp,
+                        metrics: [
+                            WatchMetricSnapshot(
+                                id: "codex.session",
+                                label: "5-hour",
+                                usedFraction: used,
+                                remainingFraction: 1 - used,
+                                exactValue: "\(Int(used * 100))%",
+                                resetText: resetText,
+                                resetsAt: resetsAt,
+                                fetchedAt: metricFetchedAt
+                            ),
+                        ]
+                    ),
+                ],
+                proAccessEndsAt: deadline,
+                proAccessEffectiveAt: timestamp
+            )
+        }
+
+        let first = snapshot(at: 0, used: 0.40, resetText: "Resets in 2h 0m")
+
+        // Initial semantic publication sends both applicationContext and priority complication transfer.
+        XCTAssertTrue(coordinator.publish(first, force: false))
+        XCTAssertEqual(contextPayloads.count, 1)
+        XCTAssertEqual(complicationPayloads.count, 1)
+        let firstSequence = try XCTUnwrap(
+            WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[0]).publicationSequence
+        )
+
+        // Unchanged non-forced publication is deduplicated completely; forced updates context only.
+        XCTAssertFalse(coordinator.publish(first, force: false))
+        XCTAssertTrue(coordinator.publish(first, force: true))
+        XCTAssertEqual(contextPayloads.count, 2)
+        XCTAssertEqual(complicationPayloads.count, 1)
+
+        // Timestamp-only and estimated reset-time jitter refreshes update applicationContext without burning budget.
+        let timestampOnlyRefresh = snapshot(
+            at: 60,
+            used: 0.40,
+            resetText: "Resets in 1h 59m",
+            resetsAt: resetsAt.addingTimeInterval(23),
+            metricFetchedAt: now.addingTimeInterval(60)
+        )
+        XCTAssertTrue(coordinator.publish(timestampOnlyRefresh, force: false))
+        XCTAssertEqual(contextPayloads.count, 3)
+        XCTAssertEqual(complicationPayloads.count, 1)
+
+        // Temporarily ineligible priority transfer updates applicationContext without canceling an existing
+        // unlocked wake, then retries priority delivery once eligibility returns.
+        complicationEligible = false
+        let cancelsBeforeIneligibleUpdate = cancelCount
+        let updated = snapshot(at: 120, used: 0.55, resetText: "Resets in 1h 58m")
+        XCTAssertTrue(coordinator.publish(updated, force: false))
+        XCTAssertEqual(contextPayloads.count, 4)
+        XCTAssertEqual(complicationPayloads.count, 1)
+        XCTAssertEqual(cancelCount, cancelsBeforeIneligibleUpdate)
+
+        complicationEligible = true
+        XCTAssertTrue(coordinator.publish(updated, force: false))
+        XCTAssertEqual(contextPayloads.count, 4)
+        XCTAssertEqual(complicationPayloads.count, 2)
+        let secondSequence = try XCTUnwrap(
+            WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[1]).publicationSequence
+        )
+
+        // Async failure schedules one bounded retry; an older transfer's success must not cancel it.
+        coordinator.handleComplicationTransferDidFinish(sequence: secondSequence, failed: true)
+        coordinator.handleComplicationTransferDidFinish(sequence: firstSequence, failed: false)
+        for _ in 0..<20 where complicationPayloads.count < 3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(contextPayloads.count, 4)
+        XCTAssertEqual(complicationPayloads.count, 3)
+        let thirdSequence = try XCTUnwrap(
+            WatchDashboardSnapshot.decodeApplicationContext(complicationPayloads[2]).publicationSequence
+        )
+
+        // A second failure stops retrying and steady 5-minute unchanged polls keep advancing freshness without
+        // burning priority transfers (even past 20 minutes).
+        coordinator.handleComplicationTransferDidFinish(sequence: thirdSequence, failed: true)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(complicationPayloads.count, 3, "a second failure for the same payload must not loop")
+        for minuteOffset in [420.0, 720.0, 1_020.0, 1_320.0] {
+            XCTAssertTrue(coordinator.publish(snapshot(at: minuteOffset, used: 0.55, resetText: "Resets"), force: false))
+        }
+        XCTAssertEqual(complicationPayloads.count, 3)
+
+        // A refresh after a real >15m gap (stale marker shown) wakes the Watch even with identical values.
+        let staleClearedRefresh = snapshot(at: 3_000, used: 0.55, resetText: "Resets")
+        XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: false))
+        XCTAssertEqual(complicationPayloads.count, 4)
+
+        // Revocation cancels queued transfers even when budget is 0 and clears dedupe so returning to prior state wakes.
+        complicationEligible = false
+        let cancelsBeforeRevoke = cancelCount
+        let revoked = WatchDashboardSnapshot(
+            generatedAt: now.addingTimeInterval(2_060),
+            refreshIntervalSeconds: 300,
+            accounts: [],
+            isProLocked: true
+        )
+        XCTAssertTrue(coordinator.publish(revoked, force: false))
+        XCTAssertGreaterThan(cancelCount, cancelsBeforeRevoke)
+        XCTAssertEqual(complicationPayloads.count, 4)
+
+        complicationEligible = true
+        XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: false))
+        XCTAssertEqual(complicationPayloads.count, 5)
+
+        // Switching to a different paired Watch clears priority dedupe so activation sends a priority wake.
+        coordinator.handleActiveWatchDidChange()
+        XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: true))
+        XCTAssertEqual(complicationPayloads.count, 6)
+    }
+
     private func expectBoth(
         _ fixture: SurfaceProPublicationFixture, locked: Bool, deadline: Date?,
         action: () async -> Void

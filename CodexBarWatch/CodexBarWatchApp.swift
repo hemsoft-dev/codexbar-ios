@@ -1,8 +1,32 @@
 import SwiftUI
+import WatchConnectivity
 
 @main
 struct CodexBarWatchApp: App {
-    private let screenshotScene = WatchAppStoreScreenshotScene.current()
+    @MainActor private static var sharedProductionStore: WatchDashboardStore?
+
+    private let screenshotScene: WatchAppStoreScreenshotScene?
+    private let dashboardStore: WatchDashboardStore?
+
+    init() {
+        let scene = WatchAppStoreScreenshotScene.current()
+        screenshotScene = scene
+        // In screenshot mode, avoid constructing WatchDashboardStore so fixture launches never touch
+        // standard defaults, the App Group complication store, or WidgetCenter.
+        guard scene == nil else {
+            dashboardStore = nil
+            return
+        }
+        // Eagerly construct and activate WatchConnectivity during app launch so background complication
+        // wakes receive deliveries even when WindowGroup's foreground view is never mounted.
+        if let existing = Self.sharedProductionStore {
+            dashboardStore = existing
+        } else {
+            let created = WatchDashboardStore(session: WCSession.isSupported() ? .default : nil)
+            Self.sharedProductionStore = created
+            dashboardStore = created
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -15,15 +39,19 @@ struct CodexBarWatchApp: App {
                         try? await Task.sleep(nanoseconds: settleNanoseconds)
                         screenshotScene.markReady()
                     }
-            } else {
-                ProductionWatchDashboardRoot()
+            } else if let dashboardStore {
+                ProductionWatchDashboardRoot(dashboardStore: dashboardStore)
             }
+        }
+        .backgroundTask(.watchConnectivity) {
+            guard let dashboardStore else { return }
+            await dashboardStore.handleBackgroundWatchConnectivityRefresh()
         }
     }
 }
 
 private struct ProductionWatchDashboardRoot: View {
-    @StateObject private var dashboardStore = WatchDashboardStore()
+    @ObservedObject var dashboardStore: WatchDashboardStore
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {

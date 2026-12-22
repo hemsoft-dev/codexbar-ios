@@ -1,10 +1,19 @@
 import SwiftUI
 import WidgetKit
+#if CODEXBAR_WATCH_TESTS
+@testable import CodexBarWatch
+#endif
 
 struct WatchComplicationView: View {
     let entry: WatchComplicationEntry
+    let assetBundle: Bundle?
 
     @Environment(\.widgetFamily) private var family
+
+    init(entry: WatchComplicationEntry, assetBundle: Bundle? = nil) {
+        self.entry = entry
+        self.assetBundle = assetBundle
+    }
 
     var body: some View {
         let sample = entry.sample
@@ -13,7 +22,7 @@ struct WatchComplicationView: View {
             case .accessoryInline:
                 WatchInlineComplication(sample: sample)
             case .accessoryCircular:
-                WatchCircularComplication(sample: sample)
+                WatchCircularComplication(sample: sample, assetBundle: assetBundle)
             case .accessoryRectangular:
                 WatchRectangularComplication(sample: sample)
             case .accessoryCorner:
@@ -75,8 +84,36 @@ private struct WatchInlineComplication: View {
     }
 }
 
-private struct WatchCircularComplication: View {
+private struct WatchComplicationProviderIcon: View {
+    let badge: WatchComplicationProviderBadge
+    let size: CGFloat
+    let assetBundle: Bundle?
+
+    var body: some View {
+        switch badge {
+        case let .asset(name):
+            Image(name, bundle: assetBundle)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+        case let .symbol(name):
+            Image(systemName: name)
+                .font(.system(size: size * 0.85, weight: .semibold))
+        }
+    }
+}
+
+struct WatchCircularComplication: View {
     let sample: WatchComplicationSample
+    let assetBundle: Bundle?
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+
+    init(sample: WatchComplicationSample, assetBundle: Bundle? = nil) {
+        self.sample = sample
+        self.assetBundle = assetBundle
+    }
 
     var body: some View {
         if sample.availability == .locked {
@@ -87,25 +124,30 @@ private struct WatchCircularComplication: View {
             }
         } else if sample.supportsGauge {
             Gauge(value: sample.clampedUsedFraction) {
-                Image(systemName: sample.isStale ? "clock.badge.exclamationmark" : "gauge")
+                circularProviderLabel(iconSize: 12, staleIconSize: 9)
             } currentValueLabel: {
                 Text(sample.exactValue)
-                    .font(.system(size: 10, weight: .semibold))
-                    .minimumScaleFactor(0.55)
-            }
-            .gaugeStyle(.accessoryCircularCapacity)
-            .tint(tint)
-            .widgetAccentable()
-        } else if sample.availability == .value {
-            VStack(spacing: 1) {
-                Image(systemName: sample.isStale ? "clock.badge.exclamationmark" : "number")
-                Text(sample.exactValue)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
                     .minimumScaleFactor(0.55)
                     .lineLimit(1)
             }
-            .foregroundStyle(tint)
+            .gaugeStyle(.accessoryCircular)
+            .tint(resolvedGaugeTint)
             .widgetAccentable()
+            .opacity(isLuminanceReduced ? 0.8 : 1)
+        } else if sample.availability == .value {
+            VStack(spacing: 2) {
+                circularProviderLabel(iconSize: 13, staleIconSize: 10)
+                Text(sample.exactValue)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.55)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(resolvedValueTint)
+            .widgetAccentable()
+            .opacity(isLuminanceReduced ? 0.8 : 1)
         } else {
             VStack(spacing: 1) {
                 Image(systemName: sample.availability == .empty ? "iphone" : "questionmark")
@@ -115,7 +157,31 @@ private struct WatchCircularComplication: View {
         }
     }
 
+    @ViewBuilder
+    private func circularProviderLabel(iconSize: CGFloat, staleIconSize: CGFloat) -> some View {
+        if sample.isStale {
+            HStack(spacing: 1.5) {
+                WatchComplicationProviderIcon(badge: sample.providerBadge, size: staleIconSize, assetBundle: assetBundle)
+                Image(systemName: "clock.badge.exclamationmark")
+                    .font(.system(size: staleIconSize * 0.9, weight: .semibold))
+            }
+        } else {
+            WatchComplicationProviderIcon(badge: sample.providerBadge, size: iconSize, assetBundle: assetBundle)
+        }
+    }
+
+    private var resolvedGaugeTint: Color? {
+        widgetRenderingMode == .fullColor ? tint : nil
+    }
+
+    private var resolvedValueTint: Color {
+        widgetRenderingMode == .fullColor ? tint : .primary
+    }
+
     private var tint: Color {
+        if isLuminanceReduced {
+            return .secondary
+        }
         switch sample.severity {
         case .normal:
             return sample.isStale ? .secondary : .accentColor
