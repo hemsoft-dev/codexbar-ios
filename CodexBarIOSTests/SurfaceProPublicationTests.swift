@@ -798,26 +798,86 @@ final class SurfaceProPublicationTests: XCTestCase {
         coordinator.handleComplicationTransferDidFinish(sequence: thirdSequence, failed: true)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(complicationPayloads.count, 3, "a second failure for the same payload must not loop")
+        // Unchanged subsequent polls after the bounded retry failed must also not keep burning budget.
+        let unchangedAfterFailedRetry = WatchDashboardSnapshot(
+            generatedAt: now.addingTimeInterval(150),
+            refreshIntervalSeconds: 300,
+            accounts: [
+                WatchAccountSnapshot(
+                    id: "codex.primary",
+                    providerName: "ChatGPT / Codex",
+                    accountLabel: "Primary",
+                    fetchedAt: now.addingTimeInterval(150),
+                    metrics: [
+                        WatchMetricSnapshot(
+                            id: "codex.session",
+                            label: "5-hour",
+                            usedFraction: 0.55,
+                            remainingFraction: 0.45,
+                            exactValue: "55%",
+                            resetText: "Resets in 1h 57m",
+                            resetsAt: resetsAt
+                        ),
+                    ]
+                ),
+            ],
+            proAccessEndsAt: deadline,
+            proAccessEffectiveAt: now.addingTimeInterval(150)
+        )
+        XCTAssertTrue(coordinator.publish(unchangedAfterFailedRetry, force: false))
+        XCTAssertEqual(complicationPayloads.count, 3)
 
-        // Access revocation cancels queued complication transfers even when priority budget is exhausted.
+        // A refresh after the complication aged into staleness (> 15m) wakes the Watch even with identical values.
+        let staleClearedRefresh = WatchDashboardSnapshot(
+            generatedAt: now.addingTimeInterval(2_000),
+            refreshIntervalSeconds: 300,
+            accounts: [
+                WatchAccountSnapshot(
+                    id: "codex.primary",
+                    providerName: "ChatGPT / Codex",
+                    accountLabel: "Primary",
+                    fetchedAt: now.addingTimeInterval(2_000),
+                    metrics: [
+                        WatchMetricSnapshot(
+                            id: "codex.session",
+                            label: "5-hour",
+                            usedFraction: 0.55,
+                            remainingFraction: 0.45,
+                            exactValue: "55%",
+                            resetText: "Resets in 1h 27m",
+                            resetsAt: resetsAt
+                        ),
+                    ]
+                ),
+            ],
+            proAccessEndsAt: deadline,
+            proAccessEffectiveAt: now.addingTimeInterval(2_000)
+        )
+        XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: false))
+        XCTAssertEqual(complicationPayloads.count, 4)
+
+        // Access revocation cancels queued complication transfers even when priority budget is exhausted,
+        // and clears dedupe so returning to the prior state after eligibility recovers is not suppressed.
         complicationEligible = false
         let cancelsBeforeRevoke = cancelCount
         let revoked = WatchDashboardSnapshot(
-            generatedAt: now.addingTimeInterval(180),
+            generatedAt: now.addingTimeInterval(2_060),
             refreshIntervalSeconds: 300,
             accounts: [],
             isProLocked: true
         )
         XCTAssertTrue(coordinator.publish(revoked, force: false))
         XCTAssertGreaterThan(cancelCount, cancelsBeforeRevoke)
-        XCTAssertEqual(complicationPayloads.count, 3)
+        XCTAssertEqual(complicationPayloads.count, 4)
+
+        complicationEligible = true
+        XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: false))
+        XCTAssertEqual(complicationPayloads.count, 5)
 
         // Switching to a different paired Watch clears priority dedupe so activation sends a priority wake.
-        complicationEligible = true
         coordinator.handleActiveWatchDidChange()
-        XCTAssertTrue(coordinator.publish(updated, force: true))
-        XCTAssertEqual(contextPayloads.count, 6)
-        XCTAssertEqual(complicationPayloads.count, 4)
+        XCTAssertTrue(coordinator.publish(staleClearedRefresh, force: true))
+        XCTAssertEqual(complicationPayloads.count, 6)
     }
 
     private func expectBoth(

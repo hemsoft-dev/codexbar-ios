@@ -326,12 +326,17 @@ final class WatchDashboardStore: NSObject, ObservableObject {
     }
 
     @discardableResult
-    func receive(_ applicationContext: WatchDashboardApplicationContext) -> Bool {
+    func receive(
+        _ applicationContext: WatchDashboardApplicationContext,
+        requestRecoveryOnStale: Bool = true
+    ) -> Bool {
         do {
             let decoded = try applicationContext.decode()
             guard sourceSnapshot.map({ decoded == $0 || decoded.isNewer(than: $0) }) ?? true else {
                 Self.logger.notice("Ignored older snapshot delivery")
-                requestOrderingRecovery(afterRejecting: decoded)
+                if requestRecoveryOnStale {
+                    requestOrderingRecovery(afterRejecting: decoded)
+                }
                 return false
             }
             let encoded = try decoded.encoded()
@@ -492,7 +497,9 @@ final class WatchDashboardStore: NSObject, ObservableObject {
             case let .applicationContext(_, applicationContext):
                 receive(applicationContext)
             case let .userInfo(_, applicationContext):
-                receive(applicationContext)
+                // A queued priority userInfo transfer can arrive after a newer applicationContext;
+                // silently ignore an older delivery instead of triggering ordering recovery.
+                receive(applicationContext, requestRecoveryOnStale: false)
             case let .reachability(_, isPhoneReachable):
                 updateReachability(isPhoneReachable)
             case let .userInfoTransferFinished(

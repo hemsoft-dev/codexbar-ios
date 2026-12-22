@@ -481,6 +481,39 @@ public struct WatchDashboardSnapshot: Codable, Equatable, Sendable {
         )
     }
 
+    /// Returns whether any metric in `previous` would be visibly stale at `now` while the matching
+    /// metric in `self` is fresh at `now`, so a refresh that clears a stale complication marker
+    /// wakes the Watch even when usage values did not change.
+    public func clearsComplicationStaleness(
+        comparedTo previous: WatchDashboardSnapshot,
+        at now: Date
+    ) -> Bool {
+        let currentAccounts = Dictionary(
+            accounts.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for previousAccount in previous.accounts {
+            guard let currentAccount = currentAccounts[previousAccount.id] else { continue }
+            let currentMetrics = Dictionary(
+                currentAccount.metrics.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for previousMetric in previousAccount.metrics {
+                guard let currentMetric = currentMetrics[previousMetric.id] else { continue }
+                let previousDate = previousMetric.fetchedAt ?? previousAccount.fetchedAt
+                let previousStale = previous.isStale(dataDate: previousDate, at: now)
+                    || previousMetric.resetsAt.map { $0 <= now } == true
+                let currentDate = currentMetric.fetchedAt ?? currentAccount.fetchedAt
+                let currentStale = isStale(dataDate: currentDate, at: now)
+                    || currentMetric.resetsAt.map { $0 <= now } == true
+                if previousStale && !currentStale {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     public func isLocked(at date: Date) -> Bool {
         isProLocked || proAccessEndsAt.map { date >= $0 } == true
     }

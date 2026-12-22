@@ -489,6 +489,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
     private var snapshotNeededHandler: (@MainActor (_ force: Bool) -> Void)?
     private var deduplicator = WatchSnapshotDeduplicator()
     private var lastComplicationDisplayData: Data?
+    private var lastComplicationSnapshot: WatchDashboardSnapshot?
     private var retriedComplicationDisplayData: Data?
     private var complicationRetryTask: Task<Void, Never>?
     private var latestComplicationTransferSequence: UInt64?
@@ -605,7 +606,10 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
             latestSnapshot = ordered
             let semanticChanged = try deduplicator.shouldSend(ordered, force: false)
             let complicationDisplayData = try ordered.complicationDisplayData()
-            let complicationDisplayChanged = complicationDisplayData != lastComplicationDisplayData
+            let clearedStaleness = lastComplicationSnapshot.map {
+                ordered.clearsComplicationStaleness(comparedTo: $0, at: ordered.generatedAt)
+            } ?? false
+            let complicationDisplayChanged = complicationDisplayData != lastComplicationDisplayData || clearedStaleness
             let shouldAttemptPriorityTransfer = complicationDisplayChanged && isComplicationTransferEligible
             guard semanticChanged || force || shouldAttemptPriorityTransfer else { return false }
             let context = try ordered.applicationContext()
@@ -633,6 +637,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
                     retriedComplicationDisplayData = nil
                 }
                 lastComplicationDisplayData = complicationDisplayData
+                lastComplicationSnapshot = ordered
                 sentAnything = true
             }
             return sentAnything
@@ -652,11 +657,15 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
             retriedComplicationDisplayData = nil
             return
         }
-        let failedData = lastComplicationDisplayData
-        lastComplicationDisplayData = nil
-        phoneWatchConnectivityLogger.notice("Priority complication transfer failed; cleared dedupe state for retry")
-        guard let failedData, retriedComplicationDisplayData != failedData else { return }
+        guard let failedData = lastComplicationDisplayData,
+              retriedComplicationDisplayData != failedData else {
+            phoneWatchConnectivityLogger.notice("Priority complication retry also failed; waiting for next display change")
+            return
+        }
         retriedComplicationDisplayData = failedData
+        lastComplicationDisplayData = nil
+        lastComplicationSnapshot = nil
+        phoneWatchConnectivityLogger.notice("Priority complication transfer failed; scheduling bounded retry")
         complicationRetryTask?.cancel()
         let delay = complicationRetryDelay
         complicationRetryTask = Task { @MainActor [weak self] in
@@ -674,6 +683,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
         complicationRetryTask?.cancel()
         complicationRetryTask = nil
         lastComplicationDisplayData = nil
+        lastComplicationSnapshot = nil
         retriedComplicationDisplayData = nil
         latestComplicationTransferSequence = nil
     }
@@ -681,6 +691,8 @@ final class PhoneWatchConnectivityCoordinator: NSObject, WatchSnapshotSending {
     private func cancelOutstandingComplicationTransfers() {
         complicationRetryTask?.cancel()
         complicationRetryTask = nil
+        lastComplicationDisplayData = nil
+        lastComplicationSnapshot = nil
         latestComplicationTransferSequence = nil
         if let cancelComplicationUserInfoTransfers {
             cancelComplicationUserInfoTransfers()

@@ -284,6 +284,26 @@ final class WatchComplicationCompatibilityTests: XCTestCase {
         )
         XCTAssertEqual(sample.exactValue, "64%")
         XCTAssertEqual(sample.providerBadge, .asset("WatchClaudeGlyph"))
+
+        // A late priority userInfo delivery older than the already-applied snapshot is ignored cleanly
+        // without triggering ordering recovery or changing saved complication state.
+        let older = WatchDashboardSnapshot(
+            generatedAt: now.addingTimeInterval(-60),
+            refreshIntervalSeconds: 300,
+            accounts: incoming.accounts,
+            publicationSequence: 0
+        )
+        let olderContext = WatchDashboardApplicationContext(try older.applicationContext())
+        store.enqueueDelegateEvent { sequence in
+            .userInfo(sequence: sequence, applicationContext: olderContext)
+        }
+        await store.handleBackgroundWatchConnectivityRefresh(
+            timeout: .seconds(2),
+            pollInterval: .milliseconds(10)
+        )
+        XCTAssertEqual(reloadCount, 1)
+        XCTAssertNil(store.decodingError)
+        XCTAssertFalse(store.hasQueuedSnapshotRequest)
     }
 
     @MainActor
