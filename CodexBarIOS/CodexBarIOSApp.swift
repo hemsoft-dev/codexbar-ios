@@ -354,10 +354,11 @@ extension CodexBarIOSApp {
     @MainActor
     static func runLaunchSequence(
         cleanupDelayCap: Duration = .seconds(15),
-        webKitGate: LaunchWebKitGate = .shared,
+        webKitGate: LaunchWebKitGate? = nil,
         startEntitlement: @escaping @MainActor () async -> Void,
         removeWebsiteData: @escaping @MainActor () async -> Void
     ) async {
+        let webKitGate = webKitGate ?? .shared
         @MainActor
         final class CleanupState {
             var task: Task<Void, Never>?
