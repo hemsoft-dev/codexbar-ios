@@ -716,3 +716,14 @@ network boundary is introduced. This renewal is a source review, not a new
 CodeQL run.
 ([#612](https://github.com/hemsoft-dev/codexbar-ios/issues/612))
 
+## December 22 source review for LaunchWebKitGate default argument (#625)
+
+Reviewed commit `ef66b9f6d4bbb3e1a5ebe5864b8927d8b540ccba` binds source snapshot
+`9ff9d5018f37272e3edc1a1c614f48e6ce33ae7558868e16522323c0cb1d3413`. Production
+Swift changed only in `CodexBarIOS/CodexBarIOSApp.swift`, replacing the
+nonisolated `webKitGate: LaunchWebKitGate = .shared` default parameter with
+`webKitGate: LaunchWebKitGate? = nil` and resolving `.shared` inside `@MainActor`
+`runLaunchSequence`. Behavior, credentials, storage, and the four accepted
+findings are unchanged. This renewal is a source review, not a new CodeQL run.
+([#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625))
+
