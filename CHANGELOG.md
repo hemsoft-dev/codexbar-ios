@@ -4,9 +4,10 @@ Notable changes to CodexBar are documented here. Entries describe shipped app
 behavior; development-only changes are listed separately when they affect
 building, testing, or releasing the app.
 
-## 2.2.0 - 2026-12-22
+## 2.2.0 - 2026-12-23
 
-Release candidate for build 7, tracked in
+Build 7 (`v2.2.0-build7-rc2`, `302ead9f`) was submitted for App Review on
+December 23, 2026 (1:20 AM EST / `06:20:17Z`) with manual release; tracked in
 [APP-STORE.md](APP-STORE.md#codexbar-220-release-preparation) and
 [#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625).
 
