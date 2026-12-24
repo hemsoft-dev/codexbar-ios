@@ -562,6 +562,11 @@ final class WidgetSnapshotCoordinator {
     private var isBackgrounded: Bool
     private var hasPendingSnapshotPublish = false
     private var hasPendingSettingsPublish = false
+    private let deferredRetryDelay: @MainActor (Int) -> Duration
+    private var snapshotRetryTask: Task<Void, Never>?
+    private var settingsRetryTask: Task<Void, Never>?
+    private var snapshotRetryAttempt = 0
+    private var settingsRetryAttempt = 0
 
     init(
         refreshService: UsageRefreshService,
@@ -570,7 +575,8 @@ final class WidgetSnapshotCoordinator {
         publishSnapshot: SnapshotPublisher? = nil,
         accessPublisher: AccessPublisher? = nil,
         publishSettings: SettingsPublisher? = nil,
-        isAppBackgrounded: (@MainActor () -> Bool)? = nil
+        isAppBackgrounded: (@MainActor () -> Bool)? = nil,
+        deferredRetryDelay: (@MainActor (Int) -> Duration)? = nil
     ) {
         self.refreshService = refreshService
         self.configurationStore = configurationStore
@@ -587,6 +593,10 @@ final class WidgetSnapshotCoordinator {
         }
         self.isAppBackgrounded = backgroundCheck
         self.isBackgrounded = backgroundCheck()
+        self.deferredRetryDelay = deferredRetryDelay ?? { attempt in
+            let milliseconds = min(250 * (1 << min(max(attempt, 0), 4)), 4_000)
+            return .milliseconds(milliseconds)
+        }
 
         refreshService.$results.dropFirst().sink { [weak self] _ in
             self?.scheduleSnapshotPublish()
@@ -651,6 +661,12 @@ final class WidgetSnapshotCoordinator {
                 hasPendingSettingsPublish = true
             }
         } else {
+            snapshotRetryTask?.cancel()
+            snapshotRetryTask = nil
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
+            snapshotRetryAttempt = 0
+            settingsRetryAttempt = 0
             if hasPendingSnapshotPublish {
                 hasPendingSnapshotPublish = false
                 scheduleSnapshotPublish()
@@ -658,6 +674,53 @@ final class WidgetSnapshotCoordinator {
             if hasPendingSettingsPublish {
                 hasPendingSettingsPublish = false
                 scheduleSettingsPublish()
+            }
+        }
+    }
+
+    func handleSnapshotPublishOutcome(_ outcome: WidgetAccessPublishOutcome) {
+        guard outcome == .deferred else {
+            snapshotRetryAttempt = 0
+            return
+        }
+        hasPendingSnapshotPublish = true
+        scheduleDeferredRetry(settings: false)
+    }
+
+    func handleSettingsPublishOutcome(_ outcome: WidgetAccessPublishOutcome) {
+        guard outcome == .deferred else {
+            settingsRetryAttempt = 0
+            return
+        }
+        hasPendingSettingsPublish = true
+        scheduleDeferredRetry(settings: true)
+    }
+
+    private func scheduleDeferredRetry(settings: Bool) {
+        guard !isBackgrounded, !isAppBackgrounded() else { return }
+        if settings {
+            guard settingsRetryTask == nil else { return }
+            let delay = deferredRetryDelay(settingsRetryAttempt)
+            settingsRetryAttempt += 1
+            settingsRetryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                self.settingsRetryTask = nil
+                guard !self.isBackgrounded, !self.isAppBackgrounded(), self.hasPendingSettingsPublish else { return }
+                self.hasPendingSettingsPublish = false
+                self.scheduleSettingsPublish()
+            }
+        } else {
+            guard snapshotRetryTask == nil else { return }
+            let delay = deferredRetryDelay(snapshotRetryAttempt)
+            snapshotRetryAttempt += 1
+            snapshotRetryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                self.snapshotRetryTask = nil
+                guard !self.isBackgrounded, !self.isAppBackgrounded(), self.hasPendingSnapshotPublish else { return }
+                self.hasPendingSnapshotPublish = false
+                self.publishCurrentSnapshot()
             }
         }
     }
@@ -677,8 +740,7 @@ final class WidgetSnapshotCoordinator {
                 configurationStore: configurationStore,
                 access: SnapshotProAccess(entitlement: entitlement)
             ) { [weak self] outcome in
-                guard let self, outcome == .deferred else { return }
-                self.hasPendingSnapshotPublish = true
+                self?.handleSnapshotPublishOutcome(outcome)
             }
         }
     }
@@ -708,7 +770,11 @@ final class WidgetSnapshotCoordinator {
             if let customPublishSettings = self.customPublishSettings {
                 customPublishSettings(self.configurationStore)
             } else {
-                WidgetSnapshotPublisher.publishSettingsInBackground(configurationStore: self.configurationStore)
+                WidgetSnapshotPublisher.publishSettingsInBackground(
+                    configurationStore: self.configurationStore
+                ) { [weak self] outcome in
+                    self?.handleSettingsPublishOutcome(outcome)
+                }
             }
         }
     }
