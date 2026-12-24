@@ -1,7 +1,7 @@
 import Foundation
 
 /// The phone's committed access decision, copied without extending its deadline.
-struct SnapshotProAccess: Equatable {
+struct SnapshotProAccess: Equatable, Sendable {
     let isProLocked: Bool
     let proAccessEndsAt: Date?
     let proAccessEffectiveAt: Date?

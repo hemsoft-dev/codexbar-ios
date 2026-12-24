@@ -1,8 +1,164 @@
 import Foundation
 import WidgetKit
+#if os(iOS)
+import UIKit
+#endif
+
+private struct PreparedWidgetPublishPayload: Sendable {
+    let providerSnapshots: [CodexBarWidgetProviderSnapshot]
+    let access: SnapshotProAccess
+    let refreshInterval: WidgetRefreshInterval
+    let now: Date
+    let accessSample: ProEntitlementClockSample
+}
+
+private final class WidgetSnapshotPublishWorker: @unchecked Sendable {
+    static let shared = WidgetSnapshotPublishWorker()
+    private let queue = DispatchQueue(
+        label: "com.hemsoft.CodexBarIOS.widgetSnapshotPublish",
+        qos: .utility
+    )
+
+    func enqueue(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
+    }
+}
+
+/// Tracks background-task assertions that protect App Group file locking.
+/// Expiration may request an end, but the assertion stays active until every
+/// protected section has finished, so the widget access flock is released first.
+final class WidgetBackgroundTaskHold: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var protectedSections = 0
+    private var ended = false
+
+    var isEnded: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return ended
+    }
+
+    var hasProtectedSection: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return protectedSections > 0
+    }
+
+    func beginProtectedSection() {
+        condition.lock()
+        protectedSections += 1
+        condition.unlock()
+    }
+
+    func endProtectedSection() {
+        condition.lock()
+        if protectedSections > 0 { protectedSections -= 1 }
+        if protectedSections == 0 { condition.broadcast() }
+        condition.unlock()
+    }
+
+    /// Blocks until no protected section remains. Call from the expiration handler
+    /// before ending the assertion, never from the thread that owns the section.
+    func waitUntilUnprotected() {
+        condition.lock()
+        while protectedSections > 0 {
+            condition.wait()
+        }
+        condition.unlock()
+    }
+
+    /// Marks the assertion ended. Returns false if it was already ended.
+    func markEnded() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        if ended { return false }
+        ended = true
+        return true
+    }
+}
+
+#if os(iOS)
+private final class WidgetBackgroundTaskToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taskID: UIBackgroundTaskIdentifier = .invalid
+    let hold = WidgetBackgroundTaskHold()
+
+    @MainActor
+    static func begin(name: String) -> WidgetBackgroundTaskToken {
+        let token = WidgetBackgroundTaskToken()
+        // Protect from creation so expiration cannot end the assertion in the
+        // gap before the worker starts the locked publish.
+        token.hold.beginProtectedSection()
+        let identifier = UIApplication.shared.beginBackgroundTask(withName: name) {
+            // Expiration runs on the main thread. The worker never waits on the
+            // main thread, so waiting here until the locked section finishes
+            // cannot deadlock, and the assertion ends only after the flock is released.
+            token.hold.waitUntilUnprotected()
+            token.end()
+        }
+        token.store(identifier)
+        return token
+    }
+
+    var isValid: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return taskID != .invalid
+    }
+
+    private func store(_ identifier: UIBackgroundTaskIdentifier) {
+        lock.lock()
+        taskID = identifier
+        lock.unlock()
+    }
+
+    func end() {
+        let identifierToEnd: UIBackgroundTaskIdentifier = {
+            lock.lock()
+            defer { lock.unlock() }
+            let current = taskID
+            taskID = .invalid
+            return current
+        }()
+        _ = hold.markEnded()
+        guard identifierToEnd != .invalid else { return }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                UIApplication.shared.endBackgroundTask(identifierToEnd)
+            }
+        } else {
+            Task { @MainActor in
+                UIApplication.shared.endBackgroundTask(identifierToEnd)
+            }
+        }
+    }
+}
+#endif
 
 @MainActor
 enum WidgetSnapshotPublisher {
+    private static var appLiveAccessGuard: WidgetAccessGuard {
+        let directory = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: CodexBarWidgetConstants.appGroupIdentifier
+        )
+        #if os(iOS)
+        let protector = WidgetAccessBackgroundTaskProtector {
+            guard Thread.isMainThread else { return {} }
+            let token = MainActor.assumeIsolated {
+                WidgetBackgroundTaskToken.begin(name: "com.hemsoft.CodexBarIOS.widgetAccessLock")
+            }
+            guard token.isValid else { return nil }
+            return {
+                token.hold.endProtectedSection()
+                token.end()
+            }
+        }
+        return WidgetAccessGuard(directory: directory, backgroundTaskProtector: protector)
+        #else
+        return WidgetAccessGuard(directory: directory)
+        #endif
+    }
+
     static func publish(
         results: [ProviderUsageResult],
         configurationStore: ProviderConfigurationStore,
@@ -12,7 +168,7 @@ enum WidgetSnapshotPublisher {
     ) {
         publish(
             results: results, configurationStore: configurationStore, access: access,
-            snapshotDefaults: WidgetSnapshotStore.userDefaults(), accessGuard: .live,
+            snapshotDefaults: WidgetSnapshotStore.userDefaults(), accessGuard: appLiveAccessGuard,
             now: now, dateTimeFormatter: dateTimeFormatter
         )
     }
@@ -29,12 +185,235 @@ enum WidgetSnapshotPublisher {
         dateTimeFormatter: UserFacingDateTimeFormatter = .current,
         accessSample: ProEntitlementClockSample? = nil
     ) {
+        let payload = preparePayload(
+            results: results,
+            configurationStore: configurationStore,
+            access: access,
+            now: now,
+            dateTimeFormatter: dateTimeFormatter,
+            accessSample: accessSample
+        )
+        _ = performPublish(
+            payload: payload,
+            snapshotDefaults: snapshotDefaults,
+            accessGuard: accessGuard,
+            skipSnapshotOnDeferral: false
+        )
+    }
+
+    /// Moves widget snapshot persistence and App Group file locking off the main
+    /// thread while holding an iOS background task assertion so the process is
+    /// not suspended mid-lock (0xdead10cc).
+    static func publishInBackground(
+        results: [ProviderUsageResult],
+        configurationStore: ProviderConfigurationStore,
+        access: SnapshotProAccess = .locked,
+        snapshotSuiteName: String = CodexBarWidgetConstants.appGroupIdentifier,
+        accessGuard: WidgetAccessGuard = .live,
+        now: Date = Date(),
+        dateTimeFormatter: UserFacingDateTimeFormatter = .current,
+        accessSample: ProEntitlementClockSample? = nil,
+        onComplete: (@MainActor @Sendable (WidgetAccessPublishOutcome) -> Void)? = nil
+    ) {
+        let payload = preparePayload(
+            results: results,
+            configurationStore: configurationStore,
+            access: access,
+            now: now,
+            dateTimeFormatter: dateTimeFormatter,
+            accessSample: accessSample
+        )
+        #if os(iOS)
+        let backgroundTask = WidgetBackgroundTaskToken.begin(
+            name: "com.hemsoft.CodexBarIOS.widgetSnapshotPublish"
+        )
+        guard backgroundTask.isValid else {
+            onComplete?(.deferred)
+            return
+        }
+        #endif
+
+        WidgetSnapshotPublishWorker.shared.enqueue {
+            #if os(iOS)
+            defer {
+                // Release the protection only after performPublish has unlocked.
+                backgroundTask.hold.endProtectedSection()
+                backgroundTask.end()
+            }
+            #endif
+            let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
+            let outcome = Self.performPublish(
+                payload: payload,
+                snapshotDefaults: defaults,
+                accessGuard: accessGuard,
+                skipSnapshotOnDeferral: true
+            )
+            if let onComplete {
+                Task { @MainActor in
+                    onComplete(outcome)
+                }
+            }
+        }
+    }
+
+    static func publishSettings(configurationStore: ProviderConfigurationStore) {
+        WidgetSnapshotStore.saveRefreshInterval(configurationStore.widgetRefreshInterval)
+        WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
+    }
+
+    static func publishSettingsInBackground(
+        configurationStore: ProviderConfigurationStore,
+        snapshotSuiteName: String = CodexBarWidgetConstants.appGroupIdentifier,
+        onComplete: (@MainActor @Sendable (WidgetAccessPublishOutcome) -> Void)? = nil
+    ) {
+        let interval = configurationStore.widgetRefreshInterval
+        #if os(iOS)
+        let backgroundTask = WidgetBackgroundTaskToken.begin(
+            name: "com.hemsoft.CodexBarIOS.widgetSettingsPublish"
+        )
+        guard backgroundTask.isValid else {
+            onComplete?(.deferred)
+            return
+        }
+        #endif
+
+        WidgetSnapshotPublishWorker.shared.enqueue {
+            #if os(iOS)
+            defer {
+                backgroundTask.hold.endProtectedSection()
+                backgroundTask.end()
+            }
+            #endif
+            let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
+            WidgetSnapshotStore.saveRefreshInterval(interval, defaults: defaults)
+            WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
+            if let onComplete {
+                Task { @MainActor in
+                    onComplete(.installed)
+                }
+            }
+        }
+    }
+
+    private static func preparePayload(
+        results: [ProviderUsageResult],
+        configurationStore: ProviderConfigurationStore,
+        access: SnapshotProAccess,
+        now: Date,
+        dateTimeFormatter: UserFacingDateTimeFormatter,
+        accessSample: ProEntitlementClockSample?
+    ) -> PreparedWidgetPublishPayload {
         let displayable = access.isProLocked ? [] : orderedDisplayableResults(
             results: results,
             configurationStore: configurationStore,
             now: now
         )
+        let severityThresholds = configurationStore.usageAlertSettings.severityThresholds
+        let providerSnapshots = displayable.map { result in
+            let configuration = configurationStore.configuration(accountID: result.accountID)
+            let barsAreFresh = result.hasFreshBars
+            let plan = result.providerID.supportsPlanBadge ? result.plan : nil
+            return CodexBarWidgetProviderSnapshot(
+                accountID: result.accountID,
+                providerID: result.providerID.rawValue,
+                title: result.providerID.usesXAIConsumerAuth ? (configuration?.displayName ?? result.title) : result.title,
+                subtitle: statusText(for: result, configurationStore: configurationStore),
+                planIdentifier: plan?.identifier,
+                planDisplayLabel: plan?.displayLabel,
+                planAccessibilityLabel: plan?.accessibilityLabel,
+                groupID: configuration?.groupID,
+                groupName: configurationStore.group(for: configuration?.groupID)?.name,
+                bars: result.enabledBarIndices.map { index in
+                    let bar = result.bars[index]
+                    let metricID = bar.metricIdentifier(
+                        providerID: result.providerID,
+                        index: index
+                    )
+                    let projectedFraction = barsAreFresh ? bar.projectedFraction(at: now) : nil
+                    let projectedSeverity = barsAreFresh
+                        ? bar.projectedSeverity(at: now, thresholds: severityThresholds)
+                        : nil
+                    let projectionParts = barsAreFresh ? bar.projectionDescriptionParts(at: now) : nil
+                    return CodexBarWidgetUsageBarSnapshot(
+                        id: stableBarID(
+                            accountID: result.accountID,
+                            providerID: result.providerID,
+                            bar: bar,
+                            index: index,
+                            metricID: metricID
+                        ),
+                        metricID: metricID,
+                        label: bar.label,
+                        fractionUsed: bar.fractionUsed,
+                        usageText: bar.usageText,
+                        resetDescription: bar.localizedResetDescription(
+                            at: now,
+                            dateTimeFormatter: dateTimeFormatter
+                        ),
+                        resetsAt: bar.resetsAt,
+                        resetDisplayStyle: bar.resetDisplayStyle,
+                        severity: barsAreFresh
+                            ? CodexBarWidgetSeverity(
+                                bar.severity(using: severityThresholds)
+                            )
+                            : .normal,
+                        projectedFraction: projectedFraction,
+                        projectionDescription: projectionParts?.formatted(using: dateTimeFormatter),
+                        projectionLeadingText: projectionParts?.leadingText,
+                        projectionTimestamp: projectionParts?.timestamp,
+                        projectionTrailingText: projectionParts?.trailingText,
+                        projectedSeverity: projectedSeverity.map(CodexBarWidgetSeverity.init),
+                        visualizationStyle: configurationStore.visualizationStyle(
+                            accountID: result.accountID,
+                            metricID: bar.metricIdentifier(
+                                providerID: result.providerID,
+                                index: index
+                            )
+                        ),
+                        allowsGauge: !bar.isUnboundedNumeric
+                    )
+                },
+                creditsRemaining: result.freshCreditsRemaining,
+                monetaryMetrics: result.monetaryMetrics.map { metric in
+                    CodexBarWidgetMonetaryMetricSnapshot(
+                        kind: metric.kind.rawValue,
+                        label: metric.label,
+                        minorUnits: metric.minorUnits,
+                        currencyCode: metric.currencyCode,
+                        decimalPlaces: metric.decimalPlaces,
+                        detail: metric.detail
+                    )
+                },
+                usageMessages: result.usageMessages,
+                barsFetchedAt: result.barsFetchedAt,
+                creditsFetchedAt: result.creditsFetchedAt,
+                monetaryMetricsFetchedAt: result.monetaryMetrics.isEmpty ? nil : result.fetchedAt,
+                fetchedAt: result.fetchedAt,
+                severity: CodexBarWidgetSeverity(
+                    result.highestSeverity(
+                        at: now,
+                        thresholds: severityThresholds
+                    )
+                )
+            )
+        }
 
+        return PreparedWidgetPublishPayload(
+            providerSnapshots: providerSnapshots,
+            access: access,
+            refreshInterval: configurationStore.widgetRefreshInterval,
+            now: now,
+            accessSample: accessSample ?? ProEntitlementSystemClock.sample(at: now)
+        )
+    }
+
+    private nonisolated static func performPublish(
+        payload: PreparedWidgetPublishPayload,
+        snapshotDefaults: UserDefaults?,
+        accessGuard: WidgetAccessGuard,
+        skipSnapshotOnDeferral: Bool
+    ) -> WidgetAccessPublishOutcome {
+        let access = payload.access
         let previousSnapshot = WidgetSnapshotStore.loadSnapshot(defaults: snapshotDefaults)
         let previousPublication = previousSnapshot.accessPublication
         let grant = access.proAccessEndsAt.flatMap { deadline in
@@ -52,128 +431,38 @@ enum WidgetSnapshotPublisher {
             verificationGeneration: access.verificationGeneration ?? acceptedVerifications[access.environment.rawValue],
             acceptedVerifications: acceptedVerifications, observedPartitions: observedPartitions, environment: access.environment
         )
-        let sample = accessSample ?? ProEntitlementSystemClock.sample(at: now)
-        let installed = accessGuard.publish(
+        let outcome = accessGuard.publishWithOutcome(
             proposedPublication, locked: access.isProLocked, anchor: access.clockAnchor,
-            replacing: previousPublication, sample: sample
+            replacing: previousPublication, sample: payload.accessSample
         )
+        if outcome == .deferred, skipSnapshotOnDeferral {
+            return .deferred
+        }
         var failedObservedPartitions = previousPublication?.observedPartitions ?? []
         if let deadline = access.proAccessEndsAt,
-           access.clockAnchor?.effectiveDate(at: sample).map({ $0 < deadline }) != true {
+           access.clockAnchor?.effectiveDate(at: payload.accessSample).map({ $0 < deadline }) != true {
             failedObservedPartitions.insert(access.environment.rawValue)
         }
         // Failed initial installation remains retryable, but previously observed
         // partitions and consumed verification generations survive every failure.
-        let publication = installed ? proposedPublication : WidgetAccessPublication(
+        let publication = outcome == .installed ? proposedPublication : WidgetAccessPublication(
             id: proposedPublication.id, finiteGrant: grant,
             verificationGeneration: previousPublication?.acceptedVerifications[access.environment.rawValue],
             acceptedVerifications: previousPublication?.acceptedVerifications ?? [:],
             observedPartitions: failedObservedPartitions, environment: access.environment
         )
         let snapshot = CodexBarWidgetSnapshot(
-            generatedAt: now,
-            results: displayable.map { result in
-                let configuration = configurationStore.configuration(accountID: result.accountID)
-                let barsAreFresh = result.hasFreshBars
-                let severityThresholds = configurationStore.usageAlertSettings.severityThresholds
-                let plan = result.providerID.supportsPlanBadge ? result.plan : nil
-                return CodexBarWidgetProviderSnapshot(
-                    accountID: result.accountID,
-                    providerID: result.providerID.rawValue,
-                    title: result.providerID.usesXAIConsumerAuth ? (configuration?.displayName ?? result.title) : result.title,
-                    subtitle: statusText(for: result, configurationStore: configurationStore),
-                    planIdentifier: plan?.identifier,
-                    planDisplayLabel: plan?.displayLabel,
-                    planAccessibilityLabel: plan?.accessibilityLabel,
-                    groupID: configuration?.groupID,
-                    groupName: configurationStore.group(for: configuration?.groupID)?.name,
-                    bars: result.enabledBarIndices.map { index in
-                        let bar = result.bars[index]
-                        let metricID = bar.metricIdentifier(
-                            providerID: result.providerID,
-                            index: index
-                        )
-                        let projectedFraction = barsAreFresh ? bar.projectedFraction(at: now) : nil
-                        let projectedSeverity = barsAreFresh
-                            ? bar.projectedSeverity(at: now, thresholds: severityThresholds)
-                            : nil
-                        let projectionParts = barsAreFresh ? bar.projectionDescriptionParts(at: now) : nil
-                        return CodexBarWidgetUsageBarSnapshot(
-                            id: stableBarID(
-                                accountID: result.accountID,
-                                providerID: result.providerID,
-                                bar: bar,
-                                index: index,
-                                metricID: metricID
-                            ),
-                            metricID: metricID,
-                            label: bar.label,
-                            fractionUsed: bar.fractionUsed,
-                            usageText: bar.usageText,
-                            resetDescription: bar.localizedResetDescription(
-                                at: now,
-                                dateTimeFormatter: dateTimeFormatter
-                            ),
-                            resetsAt: bar.resetsAt,
-                            resetDisplayStyle: bar.resetDisplayStyle,
-                            severity: barsAreFresh
-                                ? CodexBarWidgetSeverity(
-                                    bar.severity(using: severityThresholds)
-                                )
-                                : .normal,
-                            projectedFraction: projectedFraction,
-                            projectionDescription: projectionParts?.formatted(using: dateTimeFormatter),
-                            projectionLeadingText: projectionParts?.leadingText,
-                            projectionTimestamp: projectionParts?.timestamp,
-                            projectionTrailingText: projectionParts?.trailingText,
-                            projectedSeverity: projectedSeverity.map(CodexBarWidgetSeverity.init),
-                            visualizationStyle: configurationStore.visualizationStyle(
-                                accountID: result.accountID,
-                                metricID: bar.metricIdentifier(
-                                    providerID: result.providerID,
-                                    index: index
-                                )
-                            ),
-                            allowsGauge: !bar.isUnboundedNumeric
-                        )
-                    },
-                    creditsRemaining: result.freshCreditsRemaining,
-                    monetaryMetrics: result.monetaryMetrics.map { metric in
-                        CodexBarWidgetMonetaryMetricSnapshot(
-                            kind: metric.kind.rawValue,
-                            label: metric.label,
-                            minorUnits: metric.minorUnits,
-                            currencyCode: metric.currencyCode,
-                            decimalPlaces: metric.decimalPlaces,
-                            detail: metric.detail
-                        )
-                    },
-                    usageMessages: result.usageMessages,
-                    barsFetchedAt: result.barsFetchedAt,
-                    creditsFetchedAt: result.creditsFetchedAt,
-                    monetaryMetricsFetchedAt: result.monetaryMetrics.isEmpty ? nil : result.fetchedAt,
-                    fetchedAt: result.fetchedAt,
-                    severity: CodexBarWidgetSeverity(
-                        result.highestSeverity(
-                            at: now,
-                            thresholds: severityThresholds
-                        )
-                    )
-                )
-            },
+            generatedAt: payload.now,
+            results: payload.providerSnapshots,
             isProLocked: access.isProLocked,
             proAccessEndsAt: access.proAccessEndsAt,
             accessPublication: publication
         )
 
         WidgetSnapshotStore.saveSnapshot(snapshot, defaults: snapshotDefaults)
-        WidgetSnapshotStore.saveRefreshInterval(configurationStore.widgetRefreshInterval, defaults: snapshotDefaults)
+        WidgetSnapshotStore.saveRefreshInterval(payload.refreshInterval, defaults: snapshotDefaults)
         WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
-    }
-
-    static func publishSettings(configurationStore: ProviderConfigurationStore) {
-        WidgetSnapshotStore.saveRefreshInterval(configurationStore.widgetRefreshInterval)
-        WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
+        return outcome
     }
 
     private static func orderedDisplayableResults(

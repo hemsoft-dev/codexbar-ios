@@ -192,4 +192,477 @@ final class WidgetAccessGuardTests: XCTestCase {
         let invalid = fixture.publish(anchor: invalidAnchor)
         XCTAssertNil(fixture.context.effectiveDate(for: invalid))
     }
+
+    func testUnchangedPublishSkipsRewritingMarkerAndObservationFiles() throws {
+        let fixture = try WidgetAccessFixture()
+        let writeCounts = LockedWriteCounter()
+        let countedGuard = WidgetAccessGuard(
+            directory: fixture.directory,
+            write: { data, url in
+                writeCounts.recordObservationWrite()
+                try data.write(to: url, options: .atomic)
+            },
+            writeMarker: { data, url in
+                writeCounts.recordMarkerWrite()
+                try data.write(to: url, options: .atomic)
+            }
+        )
+
+        let permanent = WidgetAccessPublication(finiteGrant: nil, verificationGeneration: nil)
+        XCTAssertEqual(
+            countedGuard.publishWithOutcome(
+                permanent, locked: false, anchor: nil, replacing: nil, sample: fixture.sample
+            ),
+            .installed
+        )
+        XCTAssertEqual(writeCounts.markerWrites, 1)
+        XCTAssertEqual(writeCounts.observationWrites, 1)
+
+        XCTAssertEqual(
+            countedGuard.publishWithOutcome(
+                permanent, locked: false, anchor: nil, replacing: permanent, sample: fixture.sample
+            ),
+            .installed
+        )
+        XCTAssertEqual(writeCounts.markerWrites, 1, "Unchanged publish must not rewrite the marker file")
+        XCTAssertEqual(writeCounts.observationWrites, 1, "Unchanged publish must not rewrite the observation file")
+
+        XCTAssertNotNil(countedGuard.effectiveDate(for: permanent, sample: fixture.sample))
+        XCTAssertEqual(writeCounts.observationWrites, 1, "Permanent widget read must not write")
+
+        let finite = WidgetAccessPublication(
+            finiteGrant: .init(deadline: Date(timeIntervalSince1970: 1_100), signedAt: fixture.anchor.latestSignedAt),
+            verificationGeneration: UUID()
+        )
+        XCTAssertEqual(
+            countedGuard.publishWithOutcome(
+                finite, locked: false, anchor: fixture.anchor, replacing: permanent, sample: fixture.sample
+            ),
+            .installed
+        )
+        XCTAssertEqual(writeCounts.markerWrites, 2)
+        XCTAssertEqual(writeCounts.observationWrites, 2)
+
+        XCTAssertEqual(
+            countedGuard.publishWithOutcome(
+                finite, locked: false, anchor: fixture.anchor, replacing: finite, sample: fixture.sample
+            ),
+            .installed
+        )
+        XCTAssertEqual(writeCounts.markerWrites, 2, "Unchanged finite history must not rewrite the marker file")
+        XCTAssertEqual(writeCounts.observationWrites, 2, "Unchanged finite observation must not rewrite the observation file")
+
+        fixture.advance(wall: 1_005, continuous: 505)
+        XCTAssertEqual(
+            countedGuard.publishWithOutcome(
+                finite, locked: false, anchor: fixture.anchor, replacing: finite, sample: fixture.sample
+            ),
+            .installed
+        )
+        XCTAssertEqual(writeCounts.markerWrites, 2, "Advancing clock on same grant must not rewrite the marker file")
+        XCTAssertEqual(writeCounts.observationWrites, 3, "Advancing clock updates the observation checkpoint")
+
+        fixture.advance(wall: 1_100, continuous: 600)
+        XCTAssertNil(countedGuard.effectiveDate(for: finite, sample: fixture.sample))
+        let writesAfterExpiry = writeCounts.observationWrites
+        XCTAssertNil(countedGuard.effectiveDate(for: finite, sample: fixture.sample))
+        XCTAssertEqual(
+            writeCounts.observationWrites,
+            writesAfterExpiry,
+            "Repeated reads of an already-expired grant must not rewrite disk"
+        )
+    }
+
+    func testLockAndBackgroundTaskProtectorAreReleasedOnEveryPathIncludingErrors() throws {
+        let fixture = try WidgetAccessFixture()
+        let lockURL = fixture.directory.appendingPathComponent("widget-pro-access.lock")
+        let tracker = LockedProtectorTracker(lockURL: lockURL)
+        let protector = WidgetAccessBackgroundTaskProtector {
+            tracker.begin()
+        }
+
+        func assertLockIsFree(file: StaticString = #filePath, line: UInt = #line) {
+            let descriptor = open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+            XCTAssertGreaterThanOrEqual(descriptor, 0, file: file, line: line)
+            defer { close(descriptor) }
+            XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0, "Lock must be released", file: file, line: line)
+            _ = flock(descriptor, LOCK_UN)
+        }
+
+        let permanent = WidgetAccessPublication(finiteGrant: nil, verificationGeneration: nil)
+
+        // 1. Success path
+        let succeeding = WidgetAccessGuard(directory: fixture.directory, backgroundTaskProtector: protector)
+        XCTAssertEqual(
+            succeeding.publishWithOutcome(
+                permanent, locked: false, anchor: nil, replacing: nil, sample: fixture.sample
+            ),
+            .installed
+        )
+        XCTAssertEqual(tracker.beginCount, 1)
+        XCTAssertEqual(tracker.endCount, 1)
+        XCTAssertTrue(tracker.lockWasFreeOnEveryEnd)
+        assertLockIsFree()
+
+        // 2. Observation write error path
+        let failingWrite = WidgetAccessGuard(
+            directory: fixture.directory,
+            write: { _, _ in throw CocoaError(.fileWriteUnknown) },
+            backgroundTaskProtector: protector
+        )
+        let lockedPublication = WidgetAccessPublication(finiteGrant: nil, verificationGeneration: nil)
+        XCTAssertEqual(
+            failingWrite.publishWithOutcome(
+                lockedPublication, locked: true, anchor: nil, replacing: permanent, sample: fixture.sample
+            ),
+            .denied
+        )
+        XCTAssertEqual(tracker.beginCount, 2)
+        XCTAssertEqual(tracker.endCount, 2)
+        XCTAssertTrue(tracker.lockWasFreeOnEveryEnd)
+        assertLockIsFree()
+
+        // 3. Marker write error path
+        try? FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("widget-pro-access.was-published"))
+        let failingMarker = WidgetAccessGuard(
+            directory: fixture.directory,
+            writeMarker: { _, _ in throw CocoaError(.fileWriteUnknown) },
+            backgroundTaskProtector: protector
+        )
+        XCTAssertEqual(
+            failingMarker.publishWithOutcome(
+                lockedPublication, locked: true, anchor: nil, replacing: nil, sample: fixture.sample
+            ),
+            .denied
+        )
+        XCTAssertEqual(tracker.beginCount, 3)
+        XCTAssertEqual(tracker.endCount, 3)
+        XCTAssertTrue(tracker.lockWasFreeOnEveryEnd)
+        assertLockIsFree()
+
+        // 4. Refused background task assertion defers without acquiring lock or writing
+        let refusedGuard = WidgetAccessGuard(
+            directory: fixture.directory,
+            write: { _, _ in XCTFail("Must not write when background task assertion is refused") },
+            writeMarker: { _, _ in XCTFail("Must not write marker when background task assertion is refused") },
+            backgroundTaskProtector: WidgetAccessBackgroundTaskProtector { nil }
+        )
+        XCTAssertEqual(
+            refusedGuard.publishWithOutcome(
+                permanent, locked: false, anchor: nil, replacing: nil, sample: fixture.sample
+            ),
+            .deferred
+        )
+        assertLockIsFree()
+
+        // 5. External lock contention defers and still ends background task
+        let externalDescriptor = open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        XCTAssertGreaterThanOrEqual(externalDescriptor, 0)
+        defer {
+            _ = flock(externalDescriptor, LOCK_UN)
+            close(externalDescriptor)
+        }
+        XCTAssertEqual(flock(externalDescriptor, LOCK_EX | LOCK_NB), 0)
+        XCTAssertEqual(
+            succeeding.publishWithOutcome(
+                permanent, locked: false, anchor: nil, replacing: nil, sample: fixture.sample
+            ),
+            .deferred
+        )
+        XCTAssertEqual(tracker.beginCount, 4)
+        XCTAssertEqual(tracker.endCount, 4)
+    }
+
+    @MainActor
+    func testWidgetSnapshotCoordinatorDefersWhenBackgroundedAndRetriesWhenActive() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let configuration = try XCTUnwrap(store.addAccount(for: .codex))
+        let service = UsageRefreshService(providers: [])
+        var publishCount = 0
+        var settingsCount = 0
+
+        let coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSnapshot: { _, _ in publishCount += 1 },
+            publishSettings: { _ in settingsCount += 1 },
+            isAppBackgrounded: { false }
+        )
+
+        coordinator.setApplicationBackgrounded(true)
+        store.updateDashboardCardOrder([configuration.id])
+        store.updateWidgetRefreshInterval(.oneHour)
+        await Task.yield()
+        XCTAssertEqual(publishCount, 0, "Snapshot publish must be deferred while backgrounded")
+        XCTAssertEqual(settingsCount, 0, "Settings publish must be deferred while backgrounded")
+
+        coordinator.setApplicationBackgrounded(false)
+        await Task.yield()
+        XCTAssertEqual(publishCount, 1, "Deferred snapshot publish must retry when app becomes active")
+        XCTAssertEqual(settingsCount, 1, "Deferred settings publish must retry when app becomes active")
+        withExtendedLifetime(coordinator) {}
+    }
+
+    @MainActor
+    func testPublishInBackgroundRunsOffMainThread() async throws {
+        let fixture = try WidgetAccessFixture()
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: fixture.defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: fixture.defaults
+        )
+        let threadRecorder = LockedThreadRecorder()
+        let observedGuard = WidgetAccessGuard(
+            directory: fixture.directory,
+            write: { data, url in
+                threadRecorder.record(isMainThread: Thread.isMainThread)
+                try data.write(to: url, options: .atomic)
+            }
+        )
+        let completion = expectation(description: "Background widget publish completes")
+        var observedOutcome: WidgetAccessPublishOutcome?
+        WidgetSnapshotPublisher.publishInBackground(
+            results: [],
+            configurationStore: store,
+            access: SnapshotProAccess(isProLocked: false, proAccessEndsAt: nil),
+            snapshotSuiteName: fixture.suiteName,
+            accessGuard: observedGuard,
+            now: fixture.sample.wallDate,
+            accessSample: fixture.sample
+        ) { outcome in
+            observedOutcome = outcome
+            completion.fulfill()
+        }
+        await fulfillment(of: [completion], timeout: 5)
+        XCTAssertEqual(observedOutcome, .installed)
+        XCTAssertEqual(threadRecorder.recordedIsMainThread, [false], "Widget disk I/O must run off the main thread")
+        XCTAssertNotNil(fixture.snapshot.accessPublication)
+    }
+
+    func testBackgroundTaskExpirationWaitsUntilProtectedSectionEnds() throws {
+        let hold = WidgetBackgroundTaskHold()
+        hold.beginProtectedSection()
+        let finishedWaiting = DispatchSemaphore(value: 0)
+        let waiter = Thread {
+            hold.waitUntilUnprotected()
+            finishedWaiting.signal()
+        }
+        waiter.start()
+        XCTAssertEqual(
+            finishedWaiting.wait(timeout: .now() + 0.2),
+            .timedOut,
+            "Expiration must not finish while the locked section is still protected"
+        )
+        XCTAssertFalse(hold.isEnded)
+        hold.endProtectedSection()
+        XCTAssertEqual(finishedWaiting.wait(timeout: .now() + 2), .success)
+        XCTAssertTrue(hold.markEnded())
+        XCTAssertFalse(hold.markEnded(), "Ending the assertion stays idempotent")
+    }
+
+    func testBackgroundTaskExpirationEndsImmediatelyWhenNoSectionIsProtected() {
+        let hold = WidgetBackgroundTaskHold()
+        hold.waitUntilUnprotected()
+        XCTAssertFalse(hold.hasProtectedSection)
+    }
+
+    @MainActor
+    func testDeferredSnapshotPublishRetriesWhileAppStaysActive() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let service = UsageRefreshService(providers: [])
+        var publishCount = 0
+        let coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSnapshot: { _, _ in publishCount += 1 },
+            isAppBackgrounded: { false },
+            deferredRetryDelay: { _ in .milliseconds(40) }
+        )
+
+        coordinator.handleSnapshotPublishOutcome(.deferred)
+        XCTAssertEqual(publishCount, 0, "A deferred publish must not retry immediately in a busy loop")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(publishCount, 1, "A publish deferred while active must retry without a background cycle")
+
+        coordinator.handleSnapshotPublishOutcome(.installed)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(publishCount, 1, "A successful publish must not schedule another retry")
+        withExtendedLifetime(coordinator) {}
+    }
+
+    @MainActor
+    func testDeferredSettingsPublishRetriesWhileAppStaysActive() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let service = UsageRefreshService(providers: [])
+        var settingsCount = 0
+        let coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSettings: { _ in settingsCount += 1 },
+            isAppBackgrounded: { false },
+            deferredRetryDelay: { _ in .milliseconds(40) }
+        )
+
+        coordinator.handleSettingsPublishOutcome(.deferred)
+        XCTAssertEqual(settingsCount, 0, "A deferred settings publish must not retry immediately")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(settingsCount, 1, "Settings deferred while active, including a refused background task, must retry")
+        withExtendedLifetime(coordinator) {}
+    }
+
+    @MainActor
+    func testDeferredPublishWhileBackgroundedWaitsForActivationInsteadOfRetrying() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let service = UsageRefreshService(providers: [])
+        var publishCount = 0
+        let coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSnapshot: { _, _ in publishCount += 1 },
+            isAppBackgrounded: { false },
+            deferredRetryDelay: { _ in .milliseconds(30) }
+        )
+
+        coordinator.setApplicationBackgrounded(true)
+        coordinator.handleSnapshotPublishOutcome(.deferred)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(publishCount, 0, "A deferral while backgrounded must not publish until the app is active")
+        coordinator.setApplicationBackgrounded(false)
+        await Task.yield()
+        XCTAssertEqual(publishCount, 1)
+        withExtendedLifetime(coordinator) {}
+    }
+}
+
+private final class LockedWriteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var markerCount = 0
+    private var observationCount = 0
+
+    var markerWrites: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return markerCount
+    }
+
+    var observationWrites: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return observationCount
+    }
+
+    func recordMarkerWrite() {
+        lock.lock()
+        markerCount += 1
+        lock.unlock()
+    }
+
+    func recordObservationWrite() {
+        lock.lock()
+        observationCount += 1
+        lock.unlock()
+    }
+}
+
+private final class LockedProtectorTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private let lockURL: URL
+    private var begins = 0
+    private var ends = 0
+    private var lockAlwaysFreeOnEnd = true
+
+    init(lockURL: URL) {
+        self.lockURL = lockURL
+    }
+
+    var beginCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return begins
+    }
+
+    var endCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return ends
+    }
+
+    var lockWasFreeOnEveryEnd: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return lockAlwaysFreeOnEnd
+    }
+
+    func begin() -> (@Sendable () -> Void) {
+        lock.lock()
+        begins += 1
+        lock.unlock()
+        return { [self] in
+            var free = true
+            let descriptor = open(self.lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+            if descriptor >= 0 {
+                if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+                    _ = flock(descriptor, LOCK_UN)
+                } else {
+                    free = false
+                }
+                close(descriptor)
+            }
+            self.lock.lock()
+            self.ends += 1
+            if !free { self.lockAlwaysFreeOnEnd = false }
+            self.lock.unlock()
+        }
+    }
+}
+
+private final class LockedThreadRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Bool] = []
+
+    var recordedIsMainThread: [Bool] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+
+    func record(isMainThread: Bool) {
+        lock.lock()
+        values.append(isMainThread)
+        lock.unlock()
+    }
 }

@@ -51,7 +51,7 @@ struct WidgetAccessObservation: Codable, Equatable {
 }
 
 /// Survives observation invalidation and loss of the separate usage snapshot.
-private struct WidgetAccessHistory: Codable {
+private struct WidgetAccessHistory: Codable, Equatable {
     var observedPartitions: Set<String> = []
     var consumedVerifications: [String: Set<UUID>] = [:]
     var latestSignedAt: [String: Date] = [:]
@@ -67,12 +67,34 @@ private struct WidgetAccessHistory: Codable {
     }
 }
 
+private struct LoadedWidgetAccessHistory {
+    let history: WidgetAccessHistory?
+    let markerExists: Bool
+    let persistedHistory: WidgetAccessHistory?
+}
+
+enum WidgetAccessPublishOutcome: Equatable, Sendable {
+    case installed
+    case denied
+    case deferred
+}
+
+/// Extension-safe hook that lets the iOS app hold a UIBackgroundTask assertion
+/// around locked file I/O without referencing UIApplication in shared targets.
+struct WidgetAccessBackgroundTaskProtector: Sendable {
+    let begin: @Sendable () -> (@Sendable () -> Void)?
+
+    static let none = Self(begin: { {} })
+}
+
 /// A separate file leaves usage and saved configuration untouched. Every read/merge/write
 /// holds the same nonblocking interprocess lock, including phone grant replacement.
 struct WidgetAccessGuard: Sendable {
     let directory: URL?
     let write: @Sendable (Data, URL) throws -> Void
+    let writeMarker: @Sendable (Data, URL) throws -> Void
     let invalidate: @Sendable (URL) throws -> Void
+    let backgroundTaskProtector: WidgetAccessBackgroundTaskProtector
 
     static var live: Self {
         Self(directory: FileManager.default.containerURL(
@@ -83,11 +105,15 @@ struct WidgetAccessGuard: Sendable {
     init(
         directory: URL?,
         write: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) },
-        invalidate: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+        writeMarker: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) },
+        invalidate: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
+        backgroundTaskProtector: WidgetAccessBackgroundTaskProtector = .none
     ) {
         self.directory = directory
         self.write = write
+        self.writeMarker = writeMarker
         self.invalidate = invalidate
+        self.backgroundTaskProtector = backgroundTaskProtector
     }
 
     @discardableResult
@@ -98,9 +124,26 @@ struct WidgetAccessGuard: Sendable {
         replacing previous: WidgetAccessPublication?,
         sample: ProEntitlementClockSample
     ) -> Bool {
-        coordinated { url in
+        publishWithOutcome(
+            publication,
+            locked: locked,
+            anchor: anchor,
+            replacing: previous,
+            sample: sample
+        ) == .installed
+    }
+
+    func publishWithOutcome(
+        _ publication: WidgetAccessPublication,
+        locked: Bool,
+        anchor: ProEntitlementClockAnchor?,
+        replacing previous: WidgetAccessPublication?,
+        sample: ProEntitlementClockSample
+    ) -> WidgetAccessPublishOutcome {
+        let result: Bool? = coordinated { url in
             let old = read(url)
-            var history = readHistory(at: url, old: old, previous: previous)
+            let loadedHistory = readHistory(at: url, old: old, previous: previous)
+            var history = loadedHistory.history
             var record = WidgetAccessObservation(
                 publication: publication, phoneLocked: locked, finiteByEnvironment: old?.finiteByEnvironment ?? [:]
             )
@@ -121,20 +164,25 @@ struct WidgetAccessGuard: Sendable {
                 finiteHistory.consume(publication)
                 history = finiteHistory
             }
-            guard persistHistory(history, at: url) else { return false }
-            return persist(record, at: url)
-        } ?? false
+            guard persistHistory(history, loaded: loadedHistory, at: url) else { return false }
+            return persist(record, previous: old, at: url)
+        }
+        guard let result else { return .deferred }
+        return result ? .installed : .denied
     }
 
     /// Returns effective current time only after its evidence was durably merged.
     /// Neither a cached entry nor a configuration query can initialize this store.
     func effectiveDate(for publication: WidgetAccessPublication, sample: ProEntitlementClockSample) -> Date? {
-        coordinated { url -> Date? in
+        let lockMode: Int32 = publication.finiteGrant == nil ? LOCK_SH : LOCK_EX
+        return coordinated(lockMode: lockMode) { url -> Date? in
             guard var record = read(url), record.publication.id == publication.id,
                   record.publication.environment == publication.environment,
                   record.publication.finiteGrant == publication.finiteGrant, !record.phoneLocked else { return nil }
             guard publication.finiteGrant != nil else { return sample.wallDate }
+            let previousRecord = record
             let date = observe(&record, sample: sample)
+            if date == nil, record == previousRecord { return nil }
             guard persist(record, at: url) else { return nil }
             return date
         } ?? nil
@@ -167,7 +215,7 @@ struct WidgetAccessGuard: Sendable {
     }
 
     func allowsLegacyPermanent() -> Bool {
-        coordinated { isMissing($0) && isMissing(markerURL(for: $0)) } ?? false
+        coordinated(lockMode: LOCK_SH) { isMissing($0) && isMissing(markerURL(for: $0)) } ?? false
     }
 
     private func markerURL(for url: URL) -> URL {
@@ -181,25 +229,34 @@ struct WidgetAccessGuard: Sendable {
 
     private func readHistory(
         at url: URL, old: WidgetAccessObservation?, previous: WidgetAccessPublication?
-    ) -> WidgetAccessHistory? {
+    ) -> LoadedWidgetAccessHistory {
         let marker = markerURL(for: url)
         if let data = try? Data(contentsOf: marker) {
-            return try? JSONDecoder().decode(WidgetAccessHistory.self, from: data)
+            let decoded = try? JSONDecoder().decode(WidgetAccessHistory.self, from: data)
+            return LoadedWidgetAccessHistory(history: decoded, markerExists: true, persistedHistory: decoded)
         }
-        guard isMissing(marker), old == nil,
+        guard isMissing(marker) else {
+            return LoadedWidgetAccessHistory(history: nil, markerExists: true, persistedHistory: nil)
+        }
+        guard old == nil,
               previous?.observedPartitions.isEmpty != false,
-              previous?.acceptedVerifications.isEmpty != false else { return nil }
-        return WidgetAccessHistory()
+              previous?.acceptedVerifications.isEmpty != false else {
+            return LoadedWidgetAccessHistory(history: nil, markerExists: false, persistedHistory: nil)
+        }
+        return LoadedWidgetAccessHistory(history: WidgetAccessHistory(), markerExists: false, persistedHistory: nil)
     }
 
-    private func persistHistory(_ history: WidgetAccessHistory?, at url: URL) -> Bool {
+    private func persistHistory(
+        _ history: WidgetAccessHistory?, loaded: LoadedWidgetAccessHistory, at url: URL
+    ) -> Bool {
         let marker = markerURL(for: url)
         // A permanent grant or explicit lock may replace the current publication,
         // but cannot erase unreadable finite-grant history to authorize a replay.
-        if history == nil, !isMissing(marker) { return true }
+        if history == nil, loaded.markerExists { return true }
+        if let history, loaded.markerExists, loaded.persistedHistory == history { return true }
         do {
             let data = try history.map { try JSONEncoder().encode($0) } ?? Data([1])
-            try data.write(to: marker, options: .atomic)
+            try writeMarker(data, marker)
             return true
         } catch {
             try? invalidate(url)
@@ -212,7 +269,10 @@ struct WidgetAccessGuard: Sendable {
         return try? JSONDecoder().decode(WidgetAccessObservation.self, from: data)
     }
 
-    private func persist(_ record: WidgetAccessObservation, at url: URL) -> Bool {
+    private func persist(
+        _ record: WidgetAccessObservation, previous: WidgetAccessObservation? = nil, at url: URL
+    ) -> Bool {
+        if let previous, previous == record { return true }
         do {
             try write(JSONEncoder().encode(record), url)
             return true
@@ -224,12 +284,18 @@ struct WidgetAccessGuard: Sendable {
         }
     }
 
-    private func coordinated<T>(_ action: (URL) -> T) -> T? {
+    private func coordinated<T>(lockMode: Int32 = LOCK_EX, _ action: (URL) -> T) -> T? {
         guard let directory else { return nil }
-        let descriptor = open(directory.appendingPathComponent("widget-pro-access.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        guard let endBackgroundTask = backgroundTaskProtector.begin() else { return nil }
+        defer { endBackgroundTask() }
+        let descriptor = open(
+            directory.appendingPathComponent("widget-pro-access.lock").path,
+            O_CREAT | O_RDWR | O_CLOEXEC,
+            S_IRUSR | S_IWUSR
+        )
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return nil }
+        guard flock(descriptor, lockMode | LOCK_NB) == 0 else { return nil }
         defer { flock(descriptor, LOCK_UN) }
         return action(directory.appendingPathComponent("widget-pro-access.json"))
     }

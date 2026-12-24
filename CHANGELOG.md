@@ -4,6 +4,17 @@ Notable changes to CodexBar are documented here. Entries describe shipped app
 behavior; development-only changes are listed separately when they affect
 building, testing, or releasing the app.
 
+## Unreleased
+
+### Fixed
+
+- Prevent iOS from terminating CodexBar while idle or entering the background
+  during widget snapshot updates by holding a background task assertion around
+  shared widget file locking, moving widget snapshot disk writes off the main
+  thread, skipping unchanged marker and access-record rewrites, and deferring
+  updates while backgrounded.
+  ([#629](https://github.com/hemsoft-dev/codexbar-ios/issues/629))
+
 ## 2.2.0 - 2026-12-23
 
 Build 7 (`v2.2.0-build7-rc2`, `302ead9f`) was submitted for App Review on
