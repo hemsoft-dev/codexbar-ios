@@ -24,15 +24,76 @@ private final class WidgetSnapshotPublishWorker: @unchecked Sendable {
     }
 }
 
+/// Tracks background-task assertions that protect App Group file locking.
+/// Expiration may request an end, but the assertion stays active until every
+/// protected section has finished, so the widget access flock is released first.
+final class WidgetBackgroundTaskHold: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var protectedSections = 0
+    private var ended = false
+
+    var isEnded: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return ended
+    }
+
+    var hasProtectedSection: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return protectedSections > 0
+    }
+
+    func beginProtectedSection() {
+        condition.lock()
+        protectedSections += 1
+        condition.unlock()
+    }
+
+    func endProtectedSection() {
+        condition.lock()
+        if protectedSections > 0 { protectedSections -= 1 }
+        if protectedSections == 0 { condition.broadcast() }
+        condition.unlock()
+    }
+
+    /// Blocks until no protected section remains. Call from the expiration handler
+    /// before ending the assertion, never from the thread that owns the section.
+    func waitUntilUnprotected() {
+        condition.lock()
+        while protectedSections > 0 {
+            condition.wait()
+        }
+        condition.unlock()
+    }
+
+    /// Marks the assertion ended. Returns false if it was already ended.
+    func markEnded() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        if ended { return false }
+        ended = true
+        return true
+    }
+}
+
 #if os(iOS)
 private final class WidgetBackgroundTaskToken: @unchecked Sendable {
     private let lock = NSLock()
     private var taskID: UIBackgroundTaskIdentifier = .invalid
+    let hold = WidgetBackgroundTaskHold()
 
     @MainActor
     static func begin(name: String) -> WidgetBackgroundTaskToken {
         let token = WidgetBackgroundTaskToken()
+        // Protect from creation so expiration cannot end the assertion in the
+        // gap before the worker starts the locked publish.
+        token.hold.beginProtectedSection()
         let identifier = UIApplication.shared.beginBackgroundTask(withName: name) {
+            // Expiration runs on the main thread. The worker never waits on the
+            // main thread, so waiting here until the locked section finishes
+            // cannot deadlock, and the assertion ends only after the flock is released.
+            token.hold.waitUntilUnprotected()
             token.end()
         }
         token.store(identifier)
@@ -59,6 +120,7 @@ private final class WidgetBackgroundTaskToken: @unchecked Sendable {
             taskID = .invalid
             return current
         }()
+        _ = hold.markEnded()
         guard identifierToEnd != .invalid else { return }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
@@ -86,7 +148,10 @@ enum WidgetSnapshotPublisher {
                 WidgetBackgroundTaskToken.begin(name: "com.hemsoft.CodexBarIOS.widgetAccessLock")
             }
             guard token.isValid else { return nil }
-            return { token.end() }
+            return {
+                token.hold.endProtectedSection()
+                token.end()
+            }
         }
         return WidgetAccessGuard(directory: directory, backgroundTaskProtector: protector)
         #else
@@ -170,7 +235,11 @@ enum WidgetSnapshotPublisher {
 
         WidgetSnapshotPublishWorker.shared.enqueue {
             #if os(iOS)
-            defer { backgroundTask.end() }
+            defer {
+                // Release the protection only after performPublish has unlocked.
+                backgroundTask.hold.endProtectedSection()
+                backgroundTask.end()
+            }
             #endif
             let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
             let outcome = Self.performPublish(
@@ -194,23 +263,35 @@ enum WidgetSnapshotPublisher {
 
     static func publishSettingsInBackground(
         configurationStore: ProviderConfigurationStore,
-        snapshotSuiteName: String = CodexBarWidgetConstants.appGroupIdentifier
+        snapshotSuiteName: String = CodexBarWidgetConstants.appGroupIdentifier,
+        onComplete: (@MainActor @Sendable (WidgetAccessPublishOutcome) -> Void)? = nil
     ) {
         let interval = configurationStore.widgetRefreshInterval
         #if os(iOS)
         let backgroundTask = WidgetBackgroundTaskToken.begin(
             name: "com.hemsoft.CodexBarIOS.widgetSettingsPublish"
         )
-        guard backgroundTask.isValid else { return }
+        guard backgroundTask.isValid else {
+            onComplete?(.deferred)
+            return
+        }
         #endif
 
         WidgetSnapshotPublishWorker.shared.enqueue {
             #if os(iOS)
-            defer { backgroundTask.end() }
+            defer {
+                backgroundTask.hold.endProtectedSection()
+                backgroundTask.end()
+            }
             #endif
             let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
             WidgetSnapshotStore.saveRefreshInterval(interval, defaults: defaults)
             WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
+            if let onComplete {
+                Task { @MainActor in
+                    onComplete(.installed)
+                }
+            }
         }
     }
 

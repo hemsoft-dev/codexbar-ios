@@ -448,6 +448,124 @@ final class WidgetAccessGuardTests: XCTestCase {
         XCTAssertEqual(threadRecorder.recordedIsMainThread, [false], "Widget disk I/O must run off the main thread")
         XCTAssertNotNil(fixture.snapshot.accessPublication)
     }
+
+    func testBackgroundTaskExpirationWaitsUntilProtectedSectionEnds() throws {
+        let hold = WidgetBackgroundTaskHold()
+        hold.beginProtectedSection()
+        let finishedWaiting = DispatchSemaphore(value: 0)
+        let waiter = Thread {
+            hold.waitUntilUnprotected()
+            finishedWaiting.signal()
+        }
+        waiter.start()
+        XCTAssertEqual(
+            finishedWaiting.wait(timeout: .now() + 0.2),
+            .timedOut,
+            "Expiration must not finish while the locked section is still protected"
+        )
+        XCTAssertFalse(hold.isEnded)
+        hold.endProtectedSection()
+        XCTAssertEqual(finishedWaiting.wait(timeout: .now() + 2), .success)
+        XCTAssertTrue(hold.markEnded())
+        XCTAssertFalse(hold.markEnded(), "Ending the assertion stays idempotent")
+    }
+
+    func testBackgroundTaskExpirationEndsImmediatelyWhenNoSectionIsProtected() {
+        let hold = WidgetBackgroundTaskHold()
+        hold.waitUntilUnprotected()
+        XCTAssertFalse(hold.hasProtectedSection)
+    }
+
+    @MainActor
+    func testDeferredSnapshotPublishRetriesWhileAppStaysActive() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let service = UsageRefreshService(providers: [])
+        var publishCount = 0
+        let coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSnapshot: { _, _ in publishCount += 1 },
+            isAppBackgrounded: { false },
+            deferredRetryDelay: { _ in .milliseconds(40) }
+        )
+
+        coordinator.handleSnapshotPublishOutcome(.deferred)
+        XCTAssertEqual(publishCount, 0, "A deferred publish must not retry immediately in a busy loop")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(publishCount, 1, "A publish deferred while active must retry without a background cycle")
+
+        coordinator.handleSnapshotPublishOutcome(.installed)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(publishCount, 1, "A successful publish must not schedule another retry")
+        withExtendedLifetime(coordinator) {}
+    }
+
+    @MainActor
+    func testDeferredSettingsPublishRetriesWhileAppStaysActive() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let service = UsageRefreshService(providers: [])
+        var settingsCount = 0
+        let coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSettings: { _ in settingsCount += 1 },
+            isAppBackgrounded: { false },
+            deferredRetryDelay: { _ in .milliseconds(40) }
+        )
+
+        coordinator.handleSettingsPublishOutcome(.deferred)
+        XCTAssertEqual(settingsCount, 0, "A deferred settings publish must not retry immediately")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(settingsCount, 1, "Settings deferred while active, including a refused background task, must retry")
+        withExtendedLifetime(coordinator) {}
+    }
+
+    @MainActor
+    func testDeferredPublishWhileBackgroundedWaitsForActivationInsteadOfRetrying() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let service = UsageRefreshService(providers: [])
+        var publishCount = 0
+        let coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSnapshot: { _, _ in publishCount += 1 },
+            isAppBackgrounded: { false },
+            deferredRetryDelay: { _ in .milliseconds(30) }
+        )
+
+        coordinator.setApplicationBackgrounded(true)
+        coordinator.handleSnapshotPublishOutcome(.deferred)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(publishCount, 0, "A deferral while backgrounded must not publish until the app is active")
+        coordinator.setApplicationBackgrounded(false)
+        await Task.yield()
+        XCTAssertEqual(publishCount, 1)
+        withExtendedLifetime(coordinator) {}
+    }
 }
 
 private final class LockedWriteCounter: @unchecked Sendable {
