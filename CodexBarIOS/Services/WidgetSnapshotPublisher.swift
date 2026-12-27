@@ -9,7 +9,7 @@ private struct PreparedWidgetPublishPayload: Sendable {
     let access: SnapshotProAccess
     let refreshInterval: WidgetRefreshInterval
     let now: Date
-    let accessSample: ProEntitlementClockSample
+    let accessSample: ProEntitlementClockSample?
 }
 
 private final class WidgetSnapshotPublishWorker: @unchecked Sendable {
@@ -24,12 +24,16 @@ private final class WidgetSnapshotPublishWorker: @unchecked Sendable {
     }
 }
 
-/// Tracks background-task assertions that protect App Group file locking.
-/// Expiration may request an end, but the assertion stays active until every
-/// protected section has finished, so the widget access flock is released first.
+/// Coordinates background-task assertions protecting App Group file locking.
+/// Queued work checks `tryBeginProtectedSection()` before acquiring `flock`, so
+/// work that has not started aborts cleanly on expiration without blocking the
+/// main thread. If expiration arrives while a worker is already mid-lock, the
+/// expiration handler waits up to `timeout` for the lock section to finish
+/// before ending the assertion.
 final class WidgetBackgroundTaskHold: @unchecked Sendable {
     private let condition = NSCondition()
     private var protectedSections = 0
+    private var expirationRequested = false
     private var ended = false
 
     var isEnded: Bool {
@@ -38,16 +42,26 @@ final class WidgetBackgroundTaskHold: @unchecked Sendable {
         return ended
     }
 
+    var isExpirationRequested: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return expirationRequested
+    }
+
     var hasProtectedSection: Bool {
         condition.lock()
         defer { condition.unlock() }
         return protectedSections > 0
     }
 
-    func beginProtectedSection() {
+    /// Enters a lock-protected section unless expiration has already been requested
+    /// or the assertion has ended.
+    func tryBeginProtectedSection() -> Bool {
         condition.lock()
+        defer { condition.unlock() }
+        guard !expirationRequested, !ended else { return false }
         protectedSections += 1
-        condition.unlock()
+        return true
     }
 
     func endProtectedSection() {
@@ -57,14 +71,22 @@ final class WidgetBackgroundTaskHold: @unchecked Sendable {
         condition.unlock()
     }
 
-    /// Blocks until no protected section remains. Call from the expiration handler
-    /// before ending the assertion, never from the thread that owns the section.
-    func waitUntilUnprotected() {
+    /// Marks expiration requested and waits up to `timeout` seconds for any active
+    /// locked section to finish. Returns immediately if no section is active.
+    /// Returns true if all protected sections drained before the timeout.
+    @discardableResult
+    func requestExpirationAndWait(timeout: TimeInterval = 2.0) -> Bool {
         condition.lock()
+        defer { condition.unlock() }
+        expirationRequested = true
+        guard protectedSections > 0 else { return true }
+        let deadline = Date().addingTimeInterval(max(timeout, 0))
         while protectedSections > 0 {
-            condition.wait()
+            if !condition.wait(until: deadline) {
+                break
+            }
         }
-        condition.unlock()
+        return protectedSections == 0
     }
 
     /// Marks the assertion ended. Returns false if it was already ended.
@@ -86,14 +108,11 @@ private final class WidgetBackgroundTaskToken: @unchecked Sendable {
     @MainActor
     static func begin(name: String) -> WidgetBackgroundTaskToken {
         let token = WidgetBackgroundTaskToken()
-        // Protect from creation so expiration cannot end the assertion in the
-        // gap before the worker starts the locked publish.
-        token.hold.beginProtectedSection()
         let identifier = UIApplication.shared.beginBackgroundTask(withName: name) {
-            // Expiration runs on the main thread. The worker never waits on the
-            // main thread, so waiting here until the locked section finishes
-            // cannot deadlock, and the assertion ends only after the flock is released.
-            token.hold.waitUntilUnprotected()
+            // Expiration runs on the main thread. Queued work that has not yet
+            // entered the lock section will see expirationRequested and skip
+            // acquiring flock; active lock I/O finishes within the bounded wait.
+            _ = token.hold.requestExpirationAndWait(timeout: 2.0)
             token.end()
         }
         token.store(identifier)
@@ -143,11 +162,15 @@ enum WidgetSnapshotPublisher {
         )
         #if os(iOS)
         let protector = WidgetAccessBackgroundTaskProtector {
-            guard Thread.isMainThread else { return {} }
+            // Defer rather than acquiring an unprotected App Group lock off the main thread.
+            guard Thread.isMainThread else { return nil }
             let token = MainActor.assumeIsolated {
                 WidgetBackgroundTaskToken.begin(name: "com.hemsoft.CodexBarIOS.widgetAccessLock")
             }
-            guard token.isValid else { return nil }
+            guard token.isValid, token.hold.tryBeginProtectedSection() else {
+                token.end()
+                return nil
+            }
             return {
                 token.hold.endProtectedSection()
                 token.end()
@@ -193,12 +216,15 @@ enum WidgetSnapshotPublisher {
             dateTimeFormatter: dateTimeFormatter,
             accessSample: accessSample
         )
-        _ = performPublish(
+        let outcome = performPublish(
             payload: payload,
             snapshotDefaults: snapshotDefaults,
             accessGuard: accessGuard,
             skipSnapshotOnDeferral: false
         )
+        if outcome != .deferred {
+            WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
+        }
     }
 
     /// Moves widget snapshot persistence and App Group file locking off the main
@@ -235,19 +261,29 @@ enum WidgetSnapshotPublisher {
 
         WidgetSnapshotPublishWorker.shared.enqueue {
             #if os(iOS)
-            defer {
-                // Release the protection only after performPublish has unlocked.
-                backgroundTask.hold.endProtectedSection()
-                backgroundTask.end()
+            defer { backgroundTask.end() }
+            guard backgroundTask.hold.tryBeginProtectedSection() else {
+                if let onComplete {
+                    Task { @MainActor in onComplete(.deferred) }
+                }
+                return
             }
             #endif
-            let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
-            let outcome = Self.performPublish(
-                payload: payload,
-                snapshotDefaults: defaults,
-                accessGuard: accessGuard,
-                skipSnapshotOnDeferral: true
-            )
+            let outcome: WidgetAccessPublishOutcome = {
+                #if os(iOS)
+                defer { backgroundTask.hold.endProtectedSection() }
+                #endif
+                let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
+                return Self.performPublish(
+                    payload: payload,
+                    snapshotDefaults: defaults,
+                    accessGuard: accessGuard,
+                    skipSnapshotOnDeferral: true
+                )
+            }()
+            if outcome != .deferred {
+                WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
+            }
             if let onComplete {
                 Task { @MainActor in
                     onComplete(outcome)
@@ -279,13 +315,21 @@ enum WidgetSnapshotPublisher {
 
         WidgetSnapshotPublishWorker.shared.enqueue {
             #if os(iOS)
-            defer {
-                backgroundTask.hold.endProtectedSection()
-                backgroundTask.end()
+            defer { backgroundTask.end() }
+            guard backgroundTask.hold.tryBeginProtectedSection() else {
+                if let onComplete {
+                    Task { @MainActor in onComplete(.deferred) }
+                }
+                return
             }
             #endif
-            let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
-            WidgetSnapshotStore.saveRefreshInterval(interval, defaults: defaults)
+            do {
+                #if os(iOS)
+                defer { backgroundTask.hold.endProtectedSection() }
+                #endif
+                let defaults = WidgetSnapshotStore.userDefaults(suiteName: snapshotSuiteName)
+                WidgetSnapshotStore.saveRefreshInterval(interval, defaults: defaults)
+            }
             WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
             if let onComplete {
                 Task { @MainActor in
@@ -403,7 +447,7 @@ enum WidgetSnapshotPublisher {
             access: access,
             refreshInterval: configurationStore.widgetRefreshInterval,
             now: now,
-            accessSample: accessSample ?? ProEntitlementSystemClock.sample(at: now)
+            accessSample: accessSample
         )
     }
 
@@ -414,6 +458,7 @@ enum WidgetSnapshotPublisher {
         skipSnapshotOnDeferral: Bool
     ) -> WidgetAccessPublishOutcome {
         let access = payload.access
+        let accessSample = payload.accessSample ?? ProEntitlementSystemClock.sample(at: payload.now)
         let previousSnapshot = WidgetSnapshotStore.loadSnapshot(defaults: snapshotDefaults)
         let previousPublication = previousSnapshot.accessPublication
         let grant = access.proAccessEndsAt.flatMap { deadline in
@@ -433,14 +478,14 @@ enum WidgetSnapshotPublisher {
         )
         let outcome = accessGuard.publishWithOutcome(
             proposedPublication, locked: access.isProLocked, anchor: access.clockAnchor,
-            replacing: previousPublication, sample: payload.accessSample
+            replacing: previousPublication, sample: accessSample
         )
         if outcome == .deferred, skipSnapshotOnDeferral {
             return .deferred
         }
         var failedObservedPartitions = previousPublication?.observedPartitions ?? []
         if let deadline = access.proAccessEndsAt,
-           access.clockAnchor?.effectiveDate(at: payload.accessSample).map({ $0 < deadline }) != true {
+           access.clockAnchor?.effectiveDate(at: accessSample).map({ $0 < deadline }) != true {
             failedObservedPartitions.insert(access.environment.rawValue)
         }
         // Failed initial installation remains retryable, but previously observed
@@ -461,7 +506,6 @@ enum WidgetSnapshotPublisher {
 
         WidgetSnapshotStore.saveSnapshot(snapshot, defaults: snapshotDefaults)
         WidgetSnapshotStore.saveRefreshInterval(payload.refreshInterval, defaults: snapshotDefaults)
-        WidgetCenter.shared.reloadTimelines(ofKind: CodexBarWidgetConstants.widgetKind)
         return outcome
     }
 

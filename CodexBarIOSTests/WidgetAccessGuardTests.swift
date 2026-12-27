@@ -451,10 +451,11 @@ final class WidgetAccessGuardTests: XCTestCase {
 
     func testBackgroundTaskExpirationWaitsUntilProtectedSectionEnds() throws {
         let hold = WidgetBackgroundTaskHold()
-        hold.beginProtectedSection()
+        XCTAssertTrue(hold.tryBeginProtectedSection())
         let finishedWaiting = DispatchSemaphore(value: 0)
+        let drainedBox = LockedBoolBox()
         let waiter = Thread {
-            hold.waitUntilUnprotected()
+            drainedBox.set(hold.requestExpirationAndWait(timeout: 2.0))
             finishedWaiting.signal()
         }
         waiter.start()
@@ -463,17 +464,119 @@ final class WidgetAccessGuardTests: XCTestCase {
             .timedOut,
             "Expiration must not finish while the locked section is still protected"
         )
+        XCTAssertTrue(hold.isExpirationRequested)
         XCTAssertFalse(hold.isEnded)
         hold.endProtectedSection()
         XCTAssertEqual(finishedWaiting.wait(timeout: .now() + 2), .success)
+        XCTAssertTrue(drainedBox.value)
         XCTAssertTrue(hold.markEnded())
         XCTAssertFalse(hold.markEnded(), "Ending the assertion stays idempotent")
     }
 
     func testBackgroundTaskExpirationEndsImmediatelyWhenNoSectionIsProtected() {
         let hold = WidgetBackgroundTaskHold()
-        hold.waitUntilUnprotected()
+        XCTAssertTrue(hold.requestExpirationAndWait(timeout: 2.0))
+        XCTAssertTrue(hold.isExpirationRequested)
         XCTAssertFalse(hold.hasProtectedSection)
+        XCTAssertFalse(
+            hold.tryBeginProtectedSection(),
+            "Queued work must not enter a locked section after expiration was requested"
+        )
+    }
+
+    func testBackgroundTaskExpirationWaitTimesOutCleanlyWhenSectionDoesNotEnd() {
+        let hold = WidgetBackgroundTaskHold()
+        XCTAssertTrue(hold.tryBeginProtectedSection())
+        let drained = hold.requestExpirationAndWait(timeout: 0.05)
+        XCTAssertFalse(drained, "Expiration wait must be bounded instead of blocking the main thread indefinitely")
+        hold.endProtectedSection()
+    }
+
+    func testMissingDirectoryReturnsDeniedInsteadOfDeferred() {
+        let unavailableGuard = WidgetAccessGuard(directory: nil)
+        let permanent = WidgetAccessPublication(finiteGrant: nil, verificationGeneration: nil)
+        XCTAssertEqual(
+            unavailableGuard.publishWithOutcome(
+                permanent, locked: false, anchor: nil, replacing: nil, sample: ProEntitlementClockSample(
+                    wallDate: Date(timeIntervalSince1970: 1_000),
+                    continuousSeconds: 500,
+                    continuityID: "boot"
+                )
+            ),
+            .denied,
+            "A permanently missing App Group directory must return .denied, not trap retries with .deferred"
+        )
+    }
+
+    func testUnchangedFiniteEffectiveDateSkipsRewrite() throws {
+        let fixture = try WidgetAccessFixture()
+        let writeCounts = LockedWriteCounter()
+        let countedGuard = WidgetAccessGuard(
+            directory: fixture.directory,
+            write: { data, url in
+                writeCounts.recordObservationWrite()
+                try data.write(to: url, options: .atomic)
+            },
+            writeMarker: { data, url in
+                writeCounts.recordMarkerWrite()
+                try data.write(to: url, options: .atomic)
+            }
+        )
+        let finite = WidgetAccessPublication(
+            finiteGrant: .init(deadline: Date(timeIntervalSince1970: 1_100), signedAt: fixture.anchor.latestSignedAt),
+            verificationGeneration: UUID()
+        )
+        XCTAssertEqual(
+            countedGuard.publishWithOutcome(
+                finite, locked: false, anchor: fixture.anchor, replacing: nil, sample: fixture.sample
+            ),
+            .installed
+        )
+        let writesAfterPublish = writeCounts.observationWrites
+        XCTAssertNotNil(countedGuard.effectiveDate(for: finite, sample: fixture.sample))
+        XCTAssertEqual(
+            writeCounts.observationWrites,
+            writesAfterPublish,
+            "Reading an active finite grant at the same clock sample must not rewrite disk"
+        )
+    }
+
+    @MainActor
+    func testDeferredRetriesStopAfterCapAndStaleDeferredOutcomeIsIgnored() async throws {
+        let suiteName = "WidgetAccessGuardTests.\(#function).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ProviderConfigurationStore(
+            initialPlanAccess: .unrestricted,
+            defaults: defaults,
+            secretStore: EmptySecretStore(),
+            widgetSnapshotDefaults: defaults
+        )
+        let service = UsageRefreshService(providers: [])
+        var publishCount = 0
+        var coordinator: WidgetSnapshotCoordinator?
+        coordinator = WidgetSnapshotCoordinator(
+            refreshService: service,
+            configurationStore: store,
+            publishSnapshot: { _, _ in
+                publishCount += 1
+                coordinator?.handleSnapshotPublishOutcome(.deferred)
+            },
+            isAppBackgrounded: { false },
+            deferredRetryDelay: { _ in .milliseconds(15) }
+        )
+
+        coordinator?.publishCurrentSnapshot()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(publishCount, 5, "Initial publish plus 4 capped active retries must stop polling")
+
+        // A stale deferred outcome from an older generation must not schedule another retry.
+        let countBeforeStale = publishCount
+        coordinator?.handleSnapshotPublishOutcome(.installed)
+        coordinator?.handleSnapshotPublishOutcome(.deferred, generation: 0)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(publishCount, countBeforeStale)
+        withExtendedLifetime(coordinator) {}
     }
 
     @MainActor
@@ -663,6 +766,23 @@ private final class LockedThreadRecorder: @unchecked Sendable {
     func record(isMainThread: Bool) {
         lock.lock()
         values.append(isMainThread)
+        lock.unlock()
+    }
+}
+
+private final class LockedBoolBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return flag
+    }
+
+    func set(_ newValue: Bool) {
+        lock.lock()
+        flag = newValue
         lock.unlock()
     }
 }

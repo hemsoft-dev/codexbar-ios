@@ -549,6 +549,8 @@ final class WidgetSnapshotCoordinator {
         [ProviderUsageResult], ProviderConfigurationStore, SnapshotProAccess
     ) -> Void
 
+    private static let maxActiveDeferredRetries = 4
+
     private let refreshService: UsageRefreshService
     private let configurationStore: ProviderConfigurationStore
     private let customPublishSnapshot: SnapshotPublisher?
@@ -567,6 +569,8 @@ final class WidgetSnapshotCoordinator {
     private var settingsRetryTask: Task<Void, Never>?
     private var snapshotRetryAttempt = 0
     private var settingsRetryAttempt = 0
+    private var snapshotPublishGeneration = 0
+    private var settingsPublishGeneration = 0
 
     init(
         refreshService: UsageRefreshService,
@@ -660,6 +664,10 @@ final class WidgetSnapshotCoordinator {
                 settingsPublishTask = nil
                 hasPendingSettingsPublish = true
             }
+            snapshotRetryTask?.cancel()
+            snapshotRetryTask = nil
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
         } else {
             snapshotRetryTask?.cancel()
             snapshotRetryTask = nil
@@ -678,18 +686,24 @@ final class WidgetSnapshotCoordinator {
         }
     }
 
-    func handleSnapshotPublishOutcome(_ outcome: WidgetAccessPublishOutcome) {
+    func handleSnapshotPublishOutcome(_ outcome: WidgetAccessPublishOutcome, generation: Int? = nil) {
+        if let generation, generation != snapshotPublishGeneration { return }
         guard outcome == .deferred else {
             snapshotRetryAttempt = 0
+            snapshotRetryTask?.cancel()
+            snapshotRetryTask = nil
             return
         }
         hasPendingSnapshotPublish = true
         scheduleDeferredRetry(settings: false)
     }
 
-    func handleSettingsPublishOutcome(_ outcome: WidgetAccessPublishOutcome) {
+    func handleSettingsPublishOutcome(_ outcome: WidgetAccessPublishOutcome, generation: Int? = nil) {
+        if let generation, generation != settingsPublishGeneration { return }
         guard outcome == .deferred else {
             settingsRetryAttempt = 0
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
             return
         }
         hasPendingSettingsPublish = true
@@ -699,7 +713,7 @@ final class WidgetSnapshotCoordinator {
     private func scheduleDeferredRetry(settings: Bool) {
         guard !isBackgrounded, !isAppBackgrounded() else { return }
         if settings {
-            guard settingsRetryTask == nil else { return }
+            guard settingsRetryTask == nil, settingsRetryAttempt < Self.maxActiveDeferredRetries else { return }
             let delay = deferredRetryDelay(settingsRetryAttempt)
             settingsRetryAttempt += 1
             settingsRetryTask = Task { @MainActor [weak self] in
@@ -708,10 +722,10 @@ final class WidgetSnapshotCoordinator {
                 self.settingsRetryTask = nil
                 guard !self.isBackgrounded, !self.isAppBackgrounded(), self.hasPendingSettingsPublish else { return }
                 self.hasPendingSettingsPublish = false
-                self.scheduleSettingsPublish()
+                self.scheduleSettingsPublish(resetRetryAttempt: false)
             }
         } else {
-            guard snapshotRetryTask == nil else { return }
+            guard snapshotRetryTask == nil, snapshotRetryAttempt < Self.maxActiveDeferredRetries else { return }
             let delay = deferredRetryDelay(snapshotRetryAttempt)
             snapshotRetryAttempt += 1
             snapshotRetryTask = Task { @MainActor [weak self] in
@@ -730,6 +744,8 @@ final class WidgetSnapshotCoordinator {
             hasPendingSnapshotPublish = true
             return
         }
+        snapshotPublishGeneration += 1
+        let generation = snapshotPublishGeneration
         if let accessPublisher {
             accessPublisher(refreshService.results, configurationStore, SnapshotProAccess(entitlement: entitlement))
         } else if let customPublishSnapshot {
@@ -740,7 +756,7 @@ final class WidgetSnapshotCoordinator {
                 configurationStore: configurationStore,
                 access: SnapshotProAccess(entitlement: entitlement)
             ) { [weak self] outcome in
-                self?.handleSnapshotPublishOutcome(outcome)
+                self?.handleSnapshotPublishOutcome(outcome, generation: generation)
             }
         }
     }
@@ -750,6 +766,9 @@ final class WidgetSnapshotCoordinator {
             hasPendingSnapshotPublish = true
             return
         }
+        snapshotRetryTask?.cancel()
+        snapshotRetryTask = nil
+        snapshotRetryAttempt = 0
         snapshotPublishTask?.cancel()
         snapshotPublishTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled, let self else { return }
@@ -758,22 +777,29 @@ final class WidgetSnapshotCoordinator {
         }
     }
 
-    private func scheduleSettingsPublish() {
+    private func scheduleSettingsPublish(resetRetryAttempt: Bool = true) {
         guard !isBackgrounded, !isAppBackgrounded() else {
             hasPendingSettingsPublish = true
             return
+        }
+        if resetRetryAttempt {
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
+            settingsRetryAttempt = 0
         }
         settingsPublishTask?.cancel()
         settingsPublishTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled, let self else { return }
             self.settingsPublishTask = nil
+            self.settingsPublishGeneration += 1
+            let generation = self.settingsPublishGeneration
             if let customPublishSettings = self.customPublishSettings {
                 customPublishSettings(self.configurationStore)
             } else {
                 WidgetSnapshotPublisher.publishSettingsInBackground(
                     configurationStore: self.configurationStore
                 ) { [weak self] outcome in
-                    self?.handleSettingsPublishOutcome(outcome)
+                    self?.handleSettingsPublishOutcome(outcome, generation: generation)
                 }
             }
         }

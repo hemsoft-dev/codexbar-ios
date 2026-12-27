@@ -79,6 +79,12 @@ enum WidgetAccessPublishOutcome: Equatable, Sendable {
     case deferred
 }
 
+private enum CoordinatedLockResult<Value> {
+    case completed(Value)
+    case deferred
+    case unavailable
+}
+
 /// Extension-safe hook that lets the iOS app hold a UIBackgroundTask assertion
 /// around locked file I/O without referencing UIApplication in shared targets.
 struct WidgetAccessBackgroundTaskProtector: Sendable {
@@ -140,7 +146,7 @@ struct WidgetAccessGuard: Sendable {
         replacing previous: WidgetAccessPublication?,
         sample: ProEntitlementClockSample
     ) -> WidgetAccessPublishOutcome {
-        let result: Bool? = coordinated { url in
+        let result: CoordinatedLockResult<Bool> = coordinated { url in
             let old = read(url)
             let loadedHistory = readHistory(at: url, old: old, previous: previous)
             var history = loadedHistory.history
@@ -167,15 +173,21 @@ struct WidgetAccessGuard: Sendable {
             guard persistHistory(history, loaded: loadedHistory, at: url) else { return false }
             return persist(record, previous: old, at: url)
         }
-        guard let result else { return .deferred }
-        return result ? .installed : .denied
+        switch result {
+        case .completed(true):
+            return .installed
+        case .completed(false), .unavailable:
+            return .denied
+        case .deferred:
+            return .deferred
+        }
     }
 
     /// Returns effective current time only after its evidence was durably merged.
     /// Neither a cached entry nor a configuration query can initialize this store.
     func effectiveDate(for publication: WidgetAccessPublication, sample: ProEntitlementClockSample) -> Date? {
         let lockMode: Int32 = publication.finiteGrant == nil ? LOCK_SH : LOCK_EX
-        return coordinated(lockMode: lockMode) { url -> Date? in
+        let result: CoordinatedLockResult<Date?> = coordinated(lockMode: lockMode) { url -> Date? in
             guard var record = read(url), record.publication.id == publication.id,
                   record.publication.environment == publication.environment,
                   record.publication.finiteGrant == publication.finiteGrant, !record.phoneLocked else { return nil }
@@ -183,9 +195,11 @@ struct WidgetAccessGuard: Sendable {
             let previousRecord = record
             let date = observe(&record, sample: sample)
             if date == nil, record == previousRecord { return nil }
-            guard persist(record, at: url) else { return nil }
+            guard persist(record, previous: previousRecord, at: url) else { return nil }
             return date
-        } ?? nil
+        }
+        guard case let .completed(date) = result else { return nil }
+        return date
     }
 
     private func canEstablish(
@@ -215,7 +229,11 @@ struct WidgetAccessGuard: Sendable {
     }
 
     func allowsLegacyPermanent() -> Bool {
-        coordinated(lockMode: LOCK_SH) { isMissing($0) && isMissing(markerURL(for: $0)) } ?? false
+        let result: CoordinatedLockResult<Bool> = coordinated(lockMode: LOCK_SH) {
+            isMissing($0) && isMissing(markerURL(for: $0))
+        }
+        guard case let .completed(allowed) = result else { return false }
+        return allowed
     }
 
     private func markerURL(for url: URL) -> URL {
@@ -284,20 +302,22 @@ struct WidgetAccessGuard: Sendable {
         }
     }
 
-    private func coordinated<T>(lockMode: Int32 = LOCK_EX, _ action: (URL) -> T) -> T? {
-        guard let directory else { return nil }
-        guard let endBackgroundTask = backgroundTaskProtector.begin() else { return nil }
+    private func coordinated<T>(lockMode: Int32 = LOCK_EX, _ action: (URL) -> T) -> CoordinatedLockResult<T> {
+        guard let directory else { return .unavailable }
+        guard let endBackgroundTask = backgroundTaskProtector.begin() else { return .deferred }
         defer { endBackgroundTask() }
         let descriptor = open(
             directory.appendingPathComponent("widget-pro-access.lock").path,
             O_CREAT | O_RDWR | O_CLOEXEC,
             S_IRUSR | S_IWUSR
         )
-        guard descriptor >= 0 else { return nil }
+        guard descriptor >= 0 else { return .unavailable }
         defer { close(descriptor) }
-        guard flock(descriptor, lockMode | LOCK_NB) == 0 else { return nil }
+        guard flock(descriptor, lockMode | LOCK_NB) == 0 else {
+            return errno == EWOULDBLOCK ? .deferred : .unavailable
+        }
         defer { flock(descriptor, LOCK_UN) }
-        return action(directory.appendingPathComponent("widget-pro-access.json"))
+        return .completed(action(directory.appendingPathComponent("widget-pro-access.json")))
     }
 }
 
