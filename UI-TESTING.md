@@ -404,11 +404,13 @@ baseline remains unchanged.
 Ordinary PRs run pinned lint and lightweight configuration checks. The `iOS tests`
 status runs unit tests, coverage and function risk only through an explicit dispatch.
 Native validation and UI journeys run before releases or on demand; ordinary pull
-requests do not require a manual full run. Before a release, dispatch the `CI`
-workflow against the exact release-candidate branch or tag. After the five
-quality jobs pass, `Full iOS UI validation` runs both device families. The
-release cannot proceed unless every job passes for the candidate SHA. If that
-SHA changes, dispatch a new run.
+requests do not require a manual full run. Before a release, dispatch the `CI` workflow against the exact release-candidate
+branch or tag. Manual UI shard workers start after `SwiftLint` and `Strict
+concurrency` succeed so they run alongside `iOS tests`, `watchOS tests`, and
+`SwiftPM smoke tests`. `Full iOS UI validation` waits for all five quality jobs
+and every UI shard, and fails if any quality job or shard fails, is cancelled,
+or is skipped. The release cannot proceed unless every job passes for the
+candidate SHA. If that SHA changes, dispatch a new run.
 
 Each family runs six independent manual shards: three original-journey partitions,
 supplemental, synthetic commerce, and native commerce. The original 25 tests are

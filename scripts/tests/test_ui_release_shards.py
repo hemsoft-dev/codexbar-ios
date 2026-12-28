@@ -161,12 +161,13 @@ class UIShardTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(script.encode()).hexdigest(),
                          '4f299b77c869f5674c5fc63a9af4cd208a0ac17c39a43b8b88b8538763229ead')
         # Removing the approved step and its job-level grant must recover the
-        # pre-relay workflow plus the explicit manual cost-only mode and the
-        # opt-in SwiftPM regressions (#562), and the artifact exclusions for
-        # interrupted xcresult staging files (#575). Pin the full remaining workflow.
+        # pre-relay workflow plus the explicit manual cost-only mode, the
+        # opt-in SwiftPM regressions (#562), the artifact exclusions for
+        # interrupted xcresult staging files (#575), and the manual UI-shard
+        # prerequisite overlap (#631). Pin the full remaining workflow.
         restored = workflow.replace(notifier, '').replace('      pull-requests: write\n', '', 1)
         self.assertEqual(hashlib.sha256(restored.encode()).hexdigest(),
-                         '2fc0b649b1da8477bcee69d4787d599c48afac635ed3272731fff40aff0e11ef')
+                         '284ba99764b6a5563c7acc31bd0720db44a27ef86696663f4ea31bba0b156c0e')
 
 
 if __name__ == '__main__':

@@ -275,9 +275,6 @@ jobs:
     needs:
       - swiftlint
       - strict-concurrency
-      - ios-tests
-      - watch-tests
-      - smoke-tests
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -335,7 +332,13 @@ jobs:
   ios-ui-tests:
     name: Full iOS UI validation
     if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.ui_validation_mode != 'account-menu-comparison' && inputs.ui_validation_mode != 'automatic-cost' }}
-    needs: ios-ui-families
+    needs:
+      - swiftlint
+      - strict-concurrency
+      - ios-tests
+      - watch-tests
+      - smoke-tests
+      - ios-ui-families
     permissions:
       actions: read
       pull-requests: write
@@ -345,13 +348,35 @@ jobs:
     steps:
       - name: Require both UI destinations
         env:
+          SWIFTLINT_RESULT: ${{ needs.swiftlint.result }}
+          STRICT_CONCURRENCY_RESULT: ${{ needs.strict-concurrency.result }}
+          IOS_TESTS_RESULT: ${{ needs.ios-tests.result }}
+          WATCH_TESTS_RESULT: ${{ needs.watch-tests.result }}
+          SMOKE_TESTS_RESULT: ${{ needs.smoke-tests.result }}
           UI_FAMILIES_RESULT: ${{ needs.ios-ui-families.result }}
         run: |
+          failed=0
+          for check in \
+            "SwiftLint:$SWIFTLINT_RESULT" \
+            "Strict concurrency:$STRICT_CONCURRENCY_RESULT" \
+            "iOS tests:$IOS_TESTS_RESULT" \
+            "watchOS tests:$WATCH_TESTS_RESULT" \
+            "SwiftPM smoke tests:$SMOKE_TESTS_RESULT"; do
+            name="${check%%:*}"
+            result="${check#*:}"
+            if [[ "$result" != success ]]; then
+              echo "Manual quality job $name must pass. Result=$result" >&2
+              failed=1
+            fi
+          done
           if [[ "$UI_FAMILIES_RESULT" != success ]]; then
             echo "Both UI destinations must pass. Combined result=$UI_FAMILIES_RESULT" >&2
             if [[ "$UI_FAMILIES_RESULT" == skipped ]]; then
-              echo "UI workers did not run. Check the prerequisite manual quality jobs for failure or cancellation." >&2
+              echo "UI workers did not run. Check SwiftLint and Strict concurrency for failure or cancellation." >&2
             fi
+            failed=1
+          fi
+          if [[ "$failed" -ne 0 ]]; then
             exit 1
           fi
 
@@ -529,9 +554,6 @@ jobs:
     needs:
       - swiftlint
       - strict-concurrency
-      - ios-tests
-      - watch-tests
-      - smoke-tests
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer

@@ -203,7 +203,8 @@ class CostControls(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
 
     def test_removing_only_cost_mode_preserves_pinned_remaining_workflow(self):
-        # The remaining workflow includes #562's opt-in manual SwiftPM tests.
+        # The remaining workflow includes #562's opt-in manual SwiftPM tests
+        # and #631's manual UI-shard prerequisite overlap.
         # Keep the full-text pin, including the unchanged automatic job.
         restored = WORKFLOW.replace(
             'Full release gate, focused account-menu diagnosis, or automatic-cost control',
@@ -218,7 +219,7 @@ class CostControls(unittest.TestCase):
             "          fetch-depth: ${{ inputs.ui_validation_mode == 'automatic-cost' && '0' || '1' }}\n", '', 1,
         ).replace("          ref: ${{ inputs.ui_validation_mode == 'automatic-cost' && github.sha || '' }}\n", '', 1).replace(COST.MANUAL_GUARD, '', 1).replace(" && inputs.ui_validation_mode != 'automatic-cost'", '')
         self.assertEqual(hashlib.sha256(restored.encode()).hexdigest(),
-                         'c939b1ed55948e2e0cdaf617bee22124809928b4b3801af7605d0189cdec5156')
+                         'dbf9e45448dce5c4b1a89b68f01f49f24e4e888f58d815598ceeda5660133a7f')
 
     def test_branch_dispatch_pins_only_cost_checkout_to_immutable_sha(self):
         checkout = WORKFLOW.split('    steps:\n', 1)[1].split(COST.MANUAL_GUARD, 1)[0]
