@@ -727,3 +727,20 @@ nonisolated `webKitGate: LaunchWebKitGate = .shared` default parameter with
 findings are unchanged. This renewal is a source review, not a new CodeQL run.
 ([#625](https://github.com/hemsoft-dev/codexbar-ios/issues/625))
 
+## December 27 source review for widget file-lock suspension protection (#629)
+
+Reviewed commit `d8f50ddee9f815685751d2d77d2517bb8333f591` binds source snapshot
+`fb21f14069ffb1c57e98b413cb4bbdb63d26245ca967350c2dedc79049b98f20`. Production
+Swift changed in `CodexBarIOS/Shared/WidgetAccessGuard.swift`,
+`CodexBarIOS/Services/WidgetSnapshotPublisher.swift`,
+`CodexBarIOS/Services/DashboardOrchestrator.swift`, and
+`CodexBarIOS/Services/SnapshotProAccess.swift`: moving widget snapshot writes
+and App Group `flock` coordination off the main thread under bounded
+`UIBackgroundTaskIdentifier` assertions, skipping unchanged marker and
+observation rewrites, distinguishing permanent container unavailability from
+transient lock deferral, and capping active retries while deferring publishes
+during backgrounding. None of those files contains or touches any of the four
+accepted findings or their consumers, and no credential or network boundary is
+changed. This renewal is a source review, not a new CodeQL run.
+([#629](https://github.com/hemsoft-dev/codexbar-ios/issues/629))
+

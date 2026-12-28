@@ -6,6 +6,14 @@ building, testing, or releasing the app.
 
 ## 2.2.1 - Unreleased
 
+### Fixed
+
+- Prevent iOS from terminating CodexBar while idle or entering the background
+  during widget updates by moving widget snapshot writes off the main thread,
+  protecting shared widget storage updates while suspending, skipping unchanged
+  rewrites, and deferring widget updates until the app is active again.
+  ([#629](https://github.com/hemsoft-dev/codexbar-ios/issues/629))
+
 ### Developer Experience
 
 - Record the CodexBar 2.2.0 build 7 App Store release (December 24, 2026) and

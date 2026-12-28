@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "reviewed_commit": "ef66b9f6d4bbb3e1a5ebe5864b8927d8b540ccba",
-  "source_snapshot_sha256": "9ff9d5018f37272e3edc1a1c614f48e6ce33ae7558868e16522323c0cb1d3413",
+  "reviewed_commit": "d8f50ddee9f815685751d2d77d2517bb8333f591",
+  "source_snapshot_sha256": "fb21f14069ffb1c57e98b413cb4bbdb63d26245ca967350c2dedc79049b98f20",
   "codeql_version": "2.26.4",
   "query_pack_version": "1.3.9+1d123a2caa0e4e6256a49d963bfcbd51a01617e8",
   "findings": [

@@ -1,5 +1,8 @@
 import Combine
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 struct CodexBankedResetRedemptionFeedback: Equatable, Sendable {
     let message: String
@@ -546,15 +549,28 @@ final class WidgetSnapshotCoordinator {
         [ProviderUsageResult], ProviderConfigurationStore, SnapshotProAccess
     ) -> Void
 
+    private static let maxActiveDeferredRetries = 4
+
     private let refreshService: UsageRefreshService
     private let configurationStore: ProviderConfigurationStore
-    private let publishSnapshot: SnapshotPublisher
-    private let publishSettings: SettingsPublisher
+    private let customPublishSnapshot: SnapshotPublisher?
+    private let customPublishSettings: SettingsPublisher?
     private let entitlement: ProEntitlement?
     private let accessPublisher: AccessPublisher?
+    private let isAppBackgrounded: @MainActor () -> Bool
     private var cancellables: Set<AnyCancellable> = []
     private var snapshotPublishTask: Task<Void, Never>?
     private var settingsPublishTask: Task<Void, Never>?
+    private var isBackgrounded: Bool
+    private var hasPendingSnapshotPublish = false
+    private var hasPendingSettingsPublish = false
+    private let deferredRetryDelay: @MainActor (Int) -> Duration
+    private var snapshotRetryTask: Task<Void, Never>?
+    private var settingsRetryTask: Task<Void, Never>?
+    private var snapshotRetryAttempt = 0
+    private var settingsRetryAttempt = 0
+    private var snapshotPublishGeneration = 0
+    private var settingsPublishGeneration = 0
 
     init(
         refreshService: UsageRefreshService,
@@ -562,20 +578,29 @@ final class WidgetSnapshotCoordinator {
         entitlement: ProEntitlement? = nil,
         publishSnapshot: SnapshotPublisher? = nil,
         accessPublisher: AccessPublisher? = nil,
-        publishSettings: @escaping SettingsPublisher = { store in
-            WidgetSnapshotPublisher.publishSettings(configurationStore: store)
-        }
+        publishSettings: SettingsPublisher? = nil,
+        isAppBackgrounded: (@MainActor () -> Bool)? = nil,
+        deferredRetryDelay: (@MainActor (Int) -> Duration)? = nil
     ) {
         self.refreshService = refreshService
         self.configurationStore = configurationStore
         self.entitlement = entitlement
+        self.customPublishSnapshot = publishSnapshot
         self.accessPublisher = accessPublisher
-        self.publishSnapshot = publishSnapshot ?? { results, store in
-            WidgetSnapshotPublisher.publish(
-                results: results, configurationStore: store, access: SnapshotProAccess(entitlement: entitlement)
-            )
+        self.customPublishSettings = publishSettings
+        let backgroundCheck = isAppBackgrounded ?? {
+            #if os(iOS)
+            UIApplication.shared.applicationState == .background
+            #else
+            false
+            #endif
         }
-        self.publishSettings = publishSettings
+        self.isAppBackgrounded = backgroundCheck
+        self.isBackgrounded = backgroundCheck()
+        self.deferredRetryDelay = deferredRetryDelay ?? { attempt in
+            let milliseconds = min(250 * (1 << min(max(attempt, 0), 4)), 4_000)
+            return .milliseconds(milliseconds)
+        }
 
         refreshService.$results.dropFirst().sink { [weak self] _ in
             self?.scheduleSnapshotPublish()
@@ -609,30 +634,174 @@ final class WidgetSnapshotCoordinator {
         entitlement?.accessChanges.sink { [weak self] _ in
             self?.scheduleSnapshotPublish()
         }.store(in: &cancellables)
+        #if os(iOS)
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .sink { [weak self] _ in
+                self?.setApplicationBackgrounded(true)
+            }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in
+                self?.setApplicationBackgrounded(true)
+            }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in
+                self?.setApplicationBackgrounded(false)
+            }.store(in: &cancellables)
+        #endif
         if entitlement != nil { scheduleSnapshotPublish() }
     }
 
+    func setApplicationBackgrounded(_ backgrounded: Bool) {
+        isBackgrounded = backgrounded
+        if backgrounded {
+            if snapshotPublishTask != nil {
+                snapshotPublishTask?.cancel()
+                snapshotPublishTask = nil
+                hasPendingSnapshotPublish = true
+            }
+            if settingsPublishTask != nil {
+                settingsPublishTask?.cancel()
+                settingsPublishTask = nil
+                hasPendingSettingsPublish = true
+            }
+            snapshotRetryTask?.cancel()
+            snapshotRetryTask = nil
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
+        } else {
+            snapshotRetryTask?.cancel()
+            snapshotRetryTask = nil
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
+            snapshotRetryAttempt = 0
+            settingsRetryAttempt = 0
+            if hasPendingSnapshotPublish {
+                hasPendingSnapshotPublish = false
+                scheduleSnapshotPublish()
+            }
+            if hasPendingSettingsPublish {
+                hasPendingSettingsPublish = false
+                scheduleSettingsPublish()
+            }
+        }
+    }
+
+    func handleSnapshotPublishOutcome(_ outcome: WidgetAccessPublishOutcome, generation: Int? = nil) {
+        if let generation, generation != snapshotPublishGeneration { return }
+        guard outcome == .deferred else {
+            snapshotRetryAttempt = 0
+            snapshotRetryTask?.cancel()
+            snapshotRetryTask = nil
+            return
+        }
+        hasPendingSnapshotPublish = true
+        scheduleDeferredRetry(settings: false)
+    }
+
+    func handleSettingsPublishOutcome(_ outcome: WidgetAccessPublishOutcome, generation: Int? = nil) {
+        if let generation, generation != settingsPublishGeneration { return }
+        guard outcome == .deferred else {
+            settingsRetryAttempt = 0
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
+            return
+        }
+        hasPendingSettingsPublish = true
+        scheduleDeferredRetry(settings: true)
+    }
+
+    private func scheduleDeferredRetry(settings: Bool) {
+        guard !isBackgrounded, !isAppBackgrounded() else { return }
+        if settings {
+            guard settingsRetryTask == nil, settingsRetryAttempt < Self.maxActiveDeferredRetries else { return }
+            let delay = deferredRetryDelay(settingsRetryAttempt)
+            settingsRetryAttempt += 1
+            settingsRetryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                self.settingsRetryTask = nil
+                guard !self.isBackgrounded, !self.isAppBackgrounded(), self.hasPendingSettingsPublish else { return }
+                self.hasPendingSettingsPublish = false
+                self.scheduleSettingsPublish(resetRetryAttempt: false)
+            }
+        } else {
+            guard snapshotRetryTask == nil, snapshotRetryAttempt < Self.maxActiveDeferredRetries else { return }
+            let delay = deferredRetryDelay(snapshotRetryAttempt)
+            snapshotRetryAttempt += 1
+            snapshotRetryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                self.snapshotRetryTask = nil
+                guard !self.isBackgrounded, !self.isAppBackgrounded(), self.hasPendingSnapshotPublish else { return }
+                self.hasPendingSnapshotPublish = false
+                self.publishCurrentSnapshot()
+            }
+        }
+    }
+
     func publishCurrentSnapshot() {
+        guard !isBackgrounded, !isAppBackgrounded() else {
+            hasPendingSnapshotPublish = true
+            return
+        }
+        snapshotPublishGeneration += 1
+        let generation = snapshotPublishGeneration
         if let accessPublisher {
             accessPublisher(refreshService.results, configurationStore, SnapshotProAccess(entitlement: entitlement))
+        } else if let customPublishSnapshot {
+            customPublishSnapshot(refreshService.results, configurationStore)
         } else {
-            publishSnapshot(refreshService.results, configurationStore)
+            WidgetSnapshotPublisher.publishInBackground(
+                results: refreshService.results,
+                configurationStore: configurationStore,
+                access: SnapshotProAccess(entitlement: entitlement)
+            ) { [weak self] outcome in
+                self?.handleSnapshotPublishOutcome(outcome, generation: generation)
+            }
         }
     }
 
     private func scheduleSnapshotPublish() {
+        guard !isBackgrounded, !isAppBackgrounded() else {
+            hasPendingSnapshotPublish = true
+            return
+        }
+        snapshotRetryTask?.cancel()
+        snapshotRetryTask = nil
+        snapshotRetryAttempt = 0
         snapshotPublishTask?.cancel()
         snapshotPublishTask = Task { @MainActor [weak self] in
-            guard !Task.isCancelled else { return }
-            self?.publishCurrentSnapshot()
+            guard !Task.isCancelled, let self else { return }
+            self.snapshotPublishTask = nil
+            self.publishCurrentSnapshot()
         }
     }
 
-    private func scheduleSettingsPublish() {
+    private func scheduleSettingsPublish(resetRetryAttempt: Bool = true) {
+        guard !isBackgrounded, !isAppBackgrounded() else {
+            hasPendingSettingsPublish = true
+            return
+        }
+        if resetRetryAttempt {
+            settingsRetryTask?.cancel()
+            settingsRetryTask = nil
+            settingsRetryAttempt = 0
+        }
         settingsPublishTask?.cancel()
         settingsPublishTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled, let self else { return }
-            self.publishSettings(self.configurationStore)
+            self.settingsPublishTask = nil
+            self.settingsPublishGeneration += 1
+            let generation = self.settingsPublishGeneration
+            if let customPublishSettings = self.customPublishSettings {
+                customPublishSettings(self.configurationStore)
+            } else {
+                WidgetSnapshotPublisher.publishSettingsInBackground(
+                    configurationStore: self.configurationStore
+                ) { [weak self] outcome in
+                    self?.handleSettingsPublishOutcome(outcome, generation: generation)
+                }
+            }
         }
     }
 }
