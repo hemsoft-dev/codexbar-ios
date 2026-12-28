@@ -25,6 +25,11 @@ copy, metadata, and 18-image storefront gallery
 
 ### Developer Experience
 
+- Add a deterministic `3840 x 1646` (21:9) iOS 27 App Store Product Page Header
+  renderer (`scripts/storefront-assets/render-header.swift`), opaque RGB8 and
+  safe-area/luminance validator (`validate_header.py`), and manual contract
+  tests for decoupled Asset Library upload after `2.2.1` clears review.
+  ([#644](https://github.com/hemsoft-dev/codexbar-ios/issues/644))
 - Refresh the App Store storefront copy, ASO metadata, App Review notes, and
   18-asset screenshot pipeline (`release-assets/2.2.1/captions.json`, eight
   iPhone, eight iPad, and two Watch scenes with upgraded deterministic framing
