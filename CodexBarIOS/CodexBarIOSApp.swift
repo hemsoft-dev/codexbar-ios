@@ -71,17 +71,6 @@ struct CodexBarIOSApp: App {
         if let screenshotConfiguration {
             let configurationStore = ProviderConfigurationStore.appStoreScreenshotDemo(singleAccount: !screenshotConfiguration.scene.hasProAccess)
             configurationStore.updateAppAppearance(screenshotConfiguration.appearance)
-            if screenshotConfiguration.scene == .dashboardDark {
-                configurationStore.updateDashboardCardOrder([
-                    AppStoreScreenshotFixtureID.openRouterAccount,
-                    AppStoreScreenshotFixtureID.openCodeZenAccount,
-                    AppStoreScreenshotFixtureID.moonshotAccount,
-                    AppStoreScreenshotFixtureID.cursorAccount,
-                    AppStoreScreenshotFixtureID.codexAccount,
-                    AppStoreScreenshotFixtureID.copilotAccount,
-                    AppStoreScreenshotFixtureID.claudeAccount,
-                ])
-            }
             AppStoreScreenshotFixtures.featureAccount(
                 for: screenshotConfiguration.scene,
                 in: configurationStore

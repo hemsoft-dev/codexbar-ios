@@ -24,7 +24,7 @@ WHAT YOU CAN SEE
 - GitHub personal and organization billing, including included allowances, discounts, budgets, and net spend
 - Grok paid weekly usage and Extra Usage Credits separately from Cursor's Grok Bot allowance
 - X Subscription's shared weekly pool, reset timer, per-product details, and Extra Usage Credits with one xAI sign-in
-- API credit balances and spend tracking across OpenRouter, OpenCode Go + Zen, and Moonshot (Kimi)
+- API credit balances and balance history across OpenRouter, OpenCode Go + Zen, and Moonshot (Kimi)
 
 MAKE EVERY CARD YOURS
 
