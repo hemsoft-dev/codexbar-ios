@@ -412,11 +412,13 @@ and every UI shard, and fails if any quality job or shard fails, is cancelled,
 or is skipped. The release cannot proceed unless every job passes for the
 candidate SHA. If that SHA changes, dispatch a new run.
 
-Each family runs six independent manual shards: three original-journey partitions,
-supplemental, synthetic commerce, and native commerce. The original 25 tests are
-balanced using retained hosted durations into groups of 8, 7 and 10. Every shard
-keeps the 90-minute limit, pinned Xcode 26.6 / 17F113 and iOS 26.2 / 23C54,
-and provisions its own simulator. Fail-fast remains disabled.
+Each family runs seven independent manual shards: four original-journey partitions
+(`original-1`, `original-2a`, `original-2b`, `original-3`), supplemental,
+synthetic commerce, and native commerce. The original 25 tests are balanced into
+groups of 1, 1, 12, and 11, isolating the two longest journeys into solo shards
+and splitting the remaining 23 journeys evenly across `original-2b` and
+`original-3`. Every shard keeps the 90-minute limit, pinned Xcode 26.6 / 17F113
+and iOS 26.2 / 23C54, and provisions its own simulator. Fail-fast remains disabled.
 
 Native preparation, purchase/restore, purchase-error preparation, purchase-error
 and the final normal StoreKit reset stay sequential on one worker. The reset is
@@ -425,7 +427,7 @@ in the supplemental six, so the full gate covers 47 distinct journeys per
 family plus the three preparation/reset calls. Marketing capture remains excluded.
 The original local runner retains its separate 29-pass contract.
 
-The always-run aggregate requires all twelve workers to succeed and validates their
+The always-run aggregate requires all fourteen workers to succeed and validates their
 compact proofs against the checked-out SHA and source fingerprint. Missing,
 duplicate, stale, wrong-runtime or substituted-test proofs fail the gate. Every
 phase still requires zero skips or expected failures. Full results, logs and

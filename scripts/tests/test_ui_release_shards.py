@@ -41,7 +41,7 @@ class UIShardTests(unittest.TestCase):
         self.assertEqual(sorted(actual), sorted(expected))
         self.assertEqual(len(actual), 47)
         self.assertEqual(len(set(actual)), 47)
-        self.assertEqual([len(self.plan[name][0][1]) for name in SHARDS.SHARDS[:3]], [8, 7, 10])
+        self.assertEqual([len(self.plan[name][0][1]) for name in SHARDS.SHARDS if name.startswith('original-')], [1, 1, 12, 11])
         self.assertEqual([phase for phase, _ in self.plan['native']],
                          ['ui-preparation', 'ui-native', 'ui-error-preparation', 'ui-native-purchase-error', 'ui-reset'])
 
@@ -49,7 +49,7 @@ class UIShardTests(unittest.TestCase):
         original = SHARDS.read(SHARDS.PLAN)
         for mutation in ('missing', 'duplicate', 'other'):
             altered = copy.deepcopy(original)
-            tests = altered['shards']['original-1']['tests']
+            tests = altered['shards']['original-2b']['tests']
             if mutation == 'missing': tests.pop()
             elif mutation == 'duplicate': tests.append(tests[0])
             else: tests[0] = 'CodexBarIOSUITests/Other/testSubstituted'
@@ -101,7 +101,7 @@ class UIShardTests(unittest.TestCase):
             self.assertFalse((output / 'proof.json').exists())
             self.assertFalse(read(output / 'outcome.json')['complete'])
 
-    def test_all_twelve_proofs_are_required_for_the_current_source(self):
+    def test_all_fourteen_proofs_are_required_for_the_current_source(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             proofs = [self.proof(family, name) for family in SHARDS.FAMILIES for name in SHARDS.SHARDS]
@@ -159,15 +159,16 @@ class UIShardTests(unittest.TestCase):
         script = notifier.split('          script: |\n', 1)[1]
         script = '\n'.join(line[12:] for line in script.splitlines() if line.startswith('            ')) + '\n'
         self.assertEqual(hashlib.sha256(script.encode()).hexdigest(),
-                         '4f299b77c869f5674c5fc63a9af4cd208a0ac17c39a43b8b88b8538763229ead')
+                         '65a6030d0698ba74562e128b8c1388d166bd6354c403f01d663e0dfd08e0f0fa')
         # Removing the approved step and its job-level grant must recover the
         # pre-relay workflow plus the explicit manual cost-only mode, the
         # opt-in SwiftPM regressions (#562), the artifact exclusions for
-        # interrupted xcresult staging files (#575), and the manual UI-shard
-        # prerequisite overlap (#631). Pin the full remaining workflow.
+        # interrupted xcresult staging files (#575), the manual UI-shard
+        # prerequisite overlap (#631), and the four-shard original rebalance
+        # (#632). Pin the full remaining workflow.
         restored = workflow.replace(notifier, '').replace('      pull-requests: write\n', '', 1)
         self.assertEqual(hashlib.sha256(restored.encode()).hexdigest(),
-                         '284ba99764b6a5563c7acc31bd0720db44a27ef86696663f4ea31bba0b156c0e')
+                         'd62cbac28ed93d835144e5f109fa34ef3af8ea28fc1876b747feeee7bc71dc54')
 
 
 if __name__ == '__main__':

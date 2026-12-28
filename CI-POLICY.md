@@ -316,10 +316,18 @@ remaining phases and scoring without retries.
 
 ## Manual UI sharding
 
-[Issue #517](https://github.com/hemsoft-dev/codexbar-ios/issues/517) partitions only
-`workflow_dispatch` UI work. Each iPhone/iPad family has three original shards,
-one supplemental shard, one synthetic-commerce shard and one native-commerce
-shard. Each worker retains its 90-minute timeout; no timeout increase is used.
+[Issue #517](https://github.com/hemsoft-dev/codexbar-ios/issues/517) partitioned
+`workflow_dispatch` UI work, and
+[issue #632](https://github.com/hemsoft-dev/codexbar-ios/issues/632) rebalanced
+the original journeys across four shards (`original-1`, `original-2a`,
+`original-2b`, `original-3`) alongside `supplemental`, `synthetic`, and `native`
+(seven shards per family, fourteen total). Isolating the two longest journeys
+(`testCompactCardHeadersAndIndependentControls` in `original-1` and
+`testWindowLabelsAndSavedCustomizationForProAndMax` in `original-2a`) and
+splitting the remaining 23 original journeys evenly across `original-2b` (12)
+and `original-3` (11) removes the trailing tests that pushed `original-2` to
+66.7 minutes on iPhone in run 51207248668. Each worker retains its 90-minute
+timeout; no timeout increase is used.
 The existing Xcode 26.6 / 17F113 and iOS 26.2 / 23C54 verification remains mandatory.
 
 The retained [hosted run](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/39810829566)
@@ -339,7 +347,7 @@ elapsed time, summed job runtime and API billing values are recorded in the PR;
 manual shard durations are reported separately. Neither a queue delay nor an
 estimated shard budget is proof that automatic work stayed within the ceiling.
 
-`Full iOS UI validation` now requires all twelve successful workers and their
+`Full iOS UI validation` now requires all fourteen successful workers and their
 current-source proofs. The compact artifacts identify every executed method,
 qualified toolchain/runtime, source SHA/fingerprint and owned simulator. The
 aggregate rejects missing, duplicate or substituted shards. The 53 journeys per

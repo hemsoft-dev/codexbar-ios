@@ -16,6 +16,11 @@ building, testing, or releasing the app.
 
 ### Developer Experience
 
+- Rebalance manual full-CI original UI journeys across four shards per device
+  family (`original-1`, `original-2a`, `original-2b`, `original-3`, fourteen
+  total UI shards), isolating the two longest journeys into solo shards and
+  splitting the remaining 23 journeys evenly to shorten full release validation.
+  ([#632](https://github.com/hemsoft-dev/codexbar-ios/issues/632))
 - Start manual full-CI UI shard workers and account-menu comparison once
   `SwiftLint` and `Strict concurrency` pass instead of waiting for `iOS tests`,
   `watchOS tests`, and `SwiftPM smoke tests`, while requiring all five quality
