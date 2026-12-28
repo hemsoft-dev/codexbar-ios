@@ -51,12 +51,12 @@ tagged
 [`v2.2.0-build7`](https://github.com/hemsoft-dev/codexbar-ios/tree/v2.2.0-build7)
 (same commit as
 [`v2.2.0-build7-rc2`](https://github.com/hemsoft-dev/codexbar-ios/tree/v2.2.0-build7-rc2)).
-Development source on `main` is **2.2.1 build 8, Unreleased**
-([#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634)). See the
-[2.2.1 changelog](CHANGELOG.md#221---unreleased), the
-[2.2.0 changelog](CHANGELOG.md#220---2026-12-23), the shipped 2.2.0
+Version **2.2.1 build 8** is in release preparation under
+[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639). See the
+[2.2.1 changelog](CHANGELOG.md#221---2026-12-27), the
+[2.2.0 changelog](CHANGELOG.md#220---2026-12-23), the 2.2.1
 [release notes](fastlane/metadata/en-US/release_notes.txt), and the
-[App Store tracker](APP-STORE.md#codexbar-221-development).
+[App Store tracker](APP-STORE.md#codexbar-221-release-preparation).
 
 ## Local validation
 

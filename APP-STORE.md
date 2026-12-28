@@ -4,18 +4,43 @@ This document tracks the work required to ship CodexBar for iOS and iPadOS throu
 
 Status last reviewed: December 27, 2026
 
-## CodexBar 2.2.1 development
+## CodexBar 2.2.1 release preparation
 
-Reconciled December 27, 2026 under
-[#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634).
+Prepared December 27, 2026 under
+[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (authorized mode:
+**Upload**, stopping after `upload-processed` with no App Store Connect version
+creation, build selection, metadata write, or App Review submission).
+
+### Boundary (2.2.1)
 
 | Item | Value | Evidence |
 | --- | --- | --- |
-| Live version | 2.2.0 build 7, public since December 24, 2026 (4:04 PM EST / `2026-12-24T21:04:58Z`) | Apple's public lookup (`https://itunes.apple.com/lookup?bundleId=com.hemsoft.CodexBarIOS&country=us`) and read-only App Store Connect GET on December 27, 2026 report `2.2.0`, Free, `READY_FOR_SALE` |
+| Live version | 2.2.0 build 7, public since December 24, 2026 (4:04 PM EST / `2026-12-24T21:04:58Z`) | Apple's public lookup (`https://itunes.apple.com/lookup?bundleId=com.hemsoft.CodexBarIOS&country=us`) and read-only App Store Connect GET on December 27, 2026 report `2.2.0`, Free, `READY_FOR_SALE` (`MANUAL`) |
 | Live source | `302ead9f6c54d9d83572dc3e8c1423c57cfa206c`, tags `v2.2.0-build7` and `v2.2.0-build7-rc2` | [Qualification, archive, and submission (2.2.0)](#qualification-archive-and-submission-220) |
-| Development source | 2.2.1 build 8 (`Unreleased`), all fourteen project configurations | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.1 changelog](CHANGELOG.md#221---unreleased) |
-| Local release notes | Retained at shipped 2.2.0 copy until 2.2.1 customer-visible changes are drafted | [release_notes.txt](fastlane/metadata/en-US/release_notes.txt) |
-| App Store Connect | Read-only GET on December 27, 2026 confirmed `2.2.0` `READY_FOR_SALE`; no `2.2.1` version or write performed | Release preparation, upload, and submission are separate owner-approved steps |
+| App Store Connect before upload | Read on December 27, 2026 (read-only GET, app `6787769891`): `2.2.0` `READY_FOR_SALE` (`MANUAL`), no `2.2.1` version, latest build `7` (`VALID`), no build `8` | [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) |
+| Candidate | 2.2.1 build 8 across all fourteen project configurations | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.1 changelog](CHANGELOG.md#221---2026-12-27) |
+| Audited changes | PRs since `v2.2.0-build7`: [#630](https://github.com/hemsoft-dev/codexbar-ios/pull/630) (`0xdead10cc` widget lock fix, customer-visible), plus Developer Experience PRs [#628](https://github.com/hemsoft-dev/codexbar-ios/pull/628), [#635](https://github.com/hemsoft-dev/codexbar-ios/pull/635), [#636](https://github.com/hemsoft-dev/codexbar-ios/pull/636), [#637](https://github.com/hemsoft-dev/codexbar-ios/pull/637), and [#638](https://github.com/hemsoft-dev/codexbar-ios/pull/638) | `git log v2.2.0-build7..6ee140f --oneline` |
+| On-phone pre-check | Installed and launched 2.2.1 build 8 (`6ee140f`) on `Hemsoft iPhone` (`00008150-0002449C0E04401C`) via Xcode 26.6; both `CodexBarIOS` (PID `49533`) and `CodexBarIOSWidget` (PID `49530`) stayed alive across 30+ minutes with zero `CodexBar` or `dead10cc` crash logs | `xcrun devicectl device info files --domain-type systemCrashLogs` and `device info processes` on December 27, 2026 |
+
+### What's New and its sources (2.2.1)
+
+The text is [release_notes.txt](fastlane/metadata/en-US/release_notes.txt),
+248 characters of Apple's 4,000 limit.
+
+| Paragraph | Changelog entries |
+| --- | --- |
+| Background and idle crash fix during widget updates | [#629](https://github.com/hemsoft-dev/codexbar-ios/issues/629) |
+
+Developer Experience entries ([#631](https://github.com/hemsoft-dev/codexbar-ios/issues/631),
+[#632](https://github.com/hemsoft-dev/codexbar-ios/issues/632),
+[#633](https://github.com/hemsoft-dev/codexbar-ios/issues/633), and
+[#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634)) are excluded
+from What's New. The
+[promotional text](fastlane/metadata/en-US/promotional_text.txt),
+[description](fastlane/metadata/en-US/description.txt),
+[review notes](fastlane/metadata/review_information/notes.txt),
+[privacy policy](PRIVACY.md), and public screenshots remain accurate and
+unchanged for 2.2.1.
 
 ## CodexBar 2.2.0 release preparation
 
@@ -287,8 +312,9 @@ As of December 27, 2026, **2.2.0 build 7** (`v2.2.0-build7`, `302ead9f`) is
 live on the App Store (released December 24, 2026 at 4:04 PM EST, Free,
 `READY_FOR_SALE`, verified via Apple's public lookup and read-only App Store
 Connect GET; [#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634)).
-Development source on `main` is **2.2.1 build 8 (`Unreleased`)** across all
-fourteen project configurations.
+Version **2.2.1 build 8** is in release preparation across all fourteen project
+configurations under [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639)
+(dated December 27, 2026 in [CHANGELOG.md](CHANGELOG.md#221---2026-12-27)).
 The earlier 2.0 launch sequence and 2.1.0 preparation notes below are retained
 history.
 

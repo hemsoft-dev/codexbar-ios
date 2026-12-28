@@ -4,7 +4,12 @@ Notable changes to CodexBar are documented here. Entries describe shipped app
 behavior; development-only changes are listed separately when they affect
 building, testing, or releasing the app.
 
-## 2.2.1 - Unreleased
+## 2.2.1 - 2026-12-27
+
+Build 8 is prepared for release under
+[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (mode: `Upload`;
+tracked in
+[APP-STORE.md](APP-STORE.md#codexbar-221-release-preparation)).
 
 ### Fixed
 
