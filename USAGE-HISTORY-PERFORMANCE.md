@@ -14,8 +14,11 @@ From the repository root on a Mac with Xcode installed:
 python3 scripts/usage-history-performance/run.py --output /tmp/history-performance
 ```
 
-The runner selects `/Applications/Xcode.app/Contents/Developer`, builds with
-`swift build -c release`, and sets `TZ=UTC`. It archives the baseline commit in a
+The runner honors a caller-supplied `DEVELOPER_DIR` (falling back to
+`/Applications/Xcode.app/Contents/Developer`), builds with
+`swift build -c release`, and sets `TZ=UTC`. The manual GitHub workflow pins
+`DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer` to match the
+release toolchain. It archives the baseline commit in a
 unique temporary directory, copies the current benchmark source into that
 archive, and adds only its executable target to the baseline package manifest.
 Both binaries explicitly request Darwin user-initiated QoS on the main thread
@@ -133,8 +136,13 @@ or run:
 gh workflow run usage-history-performance.yml --repo hemsoft-dev/codexbar-ios --ref <reviewed-branch>
 ```
 
-Run it when reviewing history storage, chart generation or benchmark changes,
-and during release preparation. The requesting maintainer owns reviewing
+Run the benchmark locally on a quiet bare-metal Mac with the pinned release
+toolchain (`DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer python3 scripts/usage-history-performance/run.py --output <new-dir>`)
+when reviewing history storage, chart generation, benchmark, or toolchain
+changes. Do not dispatch `usage-history-performance.yml` on hosted `macos-26`
+for every release candidate while shared `VirtualMac2,1` hypervisor variance
+causes routine inconclusive failures; keep the hosted workflow strictly
+on-demand for explicit hosted investigation. The requesting maintainer owns reviewing
 `result.json`, raw samples, machine metadata and logs in the
 `usage-history-performance-<run-id>-<attempt>` artifact. Record the tested commit
 and distinguish regression, inconclusive measurements and execution failure in
@@ -558,3 +566,48 @@ for experiment in recording["experiments"]:
     print(experiment["name"], actual["passed"], actual["findings"])
 PY
 ```
+
+## Hosted variance diagnosis and local release check, December 27, 2026
+
+[Issue #633](https://github.com/hemsoft-dev/codexbar-ios/issues/633) investigated
+five consecutive hosted `usage-history-performance.yml` failures on `macos-26`
+(`VirtualMac2,1`, Apple M1 Virtual, Xcode 26.6 build 17F113, Swift 6.3.3):
+
+| Hosted run | Date (ET) | Failed metrics / findings | Median ratio range |
+| --- | --- | --- | ---: |
+| [45792677711](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/45792677711) | Nov 26, 2026 | `INCONCLUSIVE` CV `15.5%` (1-acc series), `18.9%` (25-acc record) | `0.872x` to `1.221x` |
+| [45842401518](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/45842401518) | Nov 26, 2026 | `INCONCLUSIVE` CV `15.7%` to `22.0%` (four workloads) | `0.984x` to `1.170x` |
+| [45862050487](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/45862050487) | Nov 26, 2026 | `INCONCLUSIVE` CV `20.3%` (1-acc record), `16.9%` (10-acc record), and `REGRESSION` `1.312x` on that same noisy 1-acc record | `1.004x` to `1.312x` |
+| [51207257072](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/51207257072) | Dec 22, 2026 | `INCONCLUSIVE` CV `15.3%` (10-acc series) | `1.046x` to `1.169x` |
+| [51212789191](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/51212789191) | Dec 22, 2026 | `INCONCLUSIVE` CV `20.2%` (25-acc series) | `0.947x` to `1.241x` |
+
+In both December 22 artifacts, quiet-host admission passed (`18` samples, `257s`),
+yet both reference and candidate `CLOCK_THREAD_CPUTIME_ID` measurements spiked
+1.4x to 1.7x mid-run (for example, in `51212789191`, 25-account series medians
+jumped from `98.8ms` to `138.0ms` on the frozen reference and from `108.6ms` to
+`170.0ms` on the candidate) during shared-hypervisor contention.
+
+A clean bare-metal qualification run on `air` (`Mac17,4`, Apple M5, macOS 26.6.2
+build 25G83, Xcode 26.6 build 17F113, Swift 6.3.3, clean commit
+`88509bb2aa5c90ecba4782eca1b08ab80bf4e36d`, `candidateDirty: false`, quiet-host
+admission passed in `120.6s` across 9 consecutive samples) passed all six
+workloads against frozen baseline `3395ee6094ce8e4199577f7ede493e3a50ee1269`
+with zero findings:
+
+| Accounts | Operation | Bare-metal ratio | Between-run CV |
+| ---: | --- | ---: | ---: |
+| 1 | Record | `0.995x` | `1.61%` |
+| 1 | Series | `1.065x` | `2.66%` |
+| 10 | Record | `0.986x` | `1.42%` |
+| 10 | Series | `1.050x` | `2.61%` |
+| 25 | Record | `0.995x` | `1.55%` |
+| 25 | Series | `1.044x` | `1.20%` |
+
+This confirms there is no production `UsageHistoryStore` regression and the
+frozen baseline `3395ee6094ce8e4199577f7ede493e3a50ee1269` plus all limits
+(`1.25x` latency, `15%` CV, `1.0x` serialized size, `0` steady-state growth)
+remain valid unchanged. Release candidates no longer dispatch
+`usage-history-performance.yml` on hosted `macos-26` by default; run
+`scripts/usage-history-performance/run.py` locally with pinned `DEVELOPER_DIR`
+on a quiet bare-metal Mac when history storage, chart generation, benchmark, or
+toolchain changes ship.

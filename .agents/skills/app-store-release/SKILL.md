@@ -176,9 +176,16 @@ counters. A setup, product, transaction-finish or reset failure fails the gate;
 local 27.1 evidence and historical passes cannot waive it.
 Any source change invalidates the run. Routine PR automation requires only
 SwiftLint; do not recreate retired automatic native gates or main-push reruns.
-Also run the existing manual `security-analysis.yml` and
-`usage-history-performance.yml` requirements for the exact candidate. Retain
-their tool pins, source-bound reviews, exclusions and budgets.
+Also run the existing manual `security-analysis.yml` workflow for the exact
+candidate, retaining its tool pins, source-bound reviews, and exclusions. Do
+not dispatch `usage-history-performance.yml` on hosted `macos-26` for routine
+release candidates (shared `VirtualMac2,1` hypervisor jitter causes routine
+`INCONCLUSIVE` failures; see [#633](https://github.com/hemsoft-dev/codexbar-ios/issues/633)).
+Instead, when usage-history storage, chart generation, benchmark, or toolchain
+code changed since the last release, run
+`DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer python3 scripts/usage-history-performance/run.py --output <new-dir>`
+locally on a quiet bare-metal Mac and retain its budgets unchanged. Keep hosted
+`usage-history-performance.yml` strictly on-demand for hosted investigations.
 
 1. Confirm `release-preparation-merged`, synchronized `main`, and the recorded
    candidate SHA. Require
