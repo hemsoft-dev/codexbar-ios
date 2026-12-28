@@ -163,6 +163,7 @@ final class WidgetAccessGuardTests: XCTestCase {
             guard resume.wait(timeout: .now() + 5) == .success else { throw CocoaError(.fileWriteUnknown) }
             try data.write(to: url, options: .atomic)
         })
+        fixture.advance(wall: 1_005, continuous: 505)
         let oldSample = fixture.sample
         let pending = Task.detached { blockedWriter.effectiveDate(for: publication, sample: oldSample) }
         XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
