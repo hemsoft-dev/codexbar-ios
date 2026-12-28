@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the local 2.0 storefront manifest and native composition evidence."""
+"""Validate local storefront manifests and native composition evidence."""
 
 import argparse
 import hashlib
@@ -13,13 +13,53 @@ import zlib
 
 
 SIZES = {"iphone": (1320, 2868), "ipad": (2064, 2752), "watch": (422, 514)}
-SCENES = {
-    "01_free-overview_light": ("free-overview", "light", "synthetic-free", "Free plan", "One account. 7-day history."),
-    "02_dashboard-overview_light": ("dashboard-overview", "light", "synthetic-pro", "CodexBar Pro", "All your accounts, together."),
-    "03_widget-builder_light": ("widget-builder", "light", "synthetic-pro", "CodexBar Pro", "Build your own widgets."),
-    "04_history_dark": ("history", "dark", "synthetic-pro", "CodexBar Pro", "See 90 days of usage."),
+SCENES_2_0_0 = {
+    "01_free-overview_light": ("free-overview", "light", "synthetic-free", "Free plan", "One account. 7-day history.", None),
+    "02_dashboard-overview_light": ("dashboard-overview", "light", "synthetic-pro", "CodexBar Pro", "All your accounts, together.", None),
+    "03_widget-builder_light": ("widget-builder", "light", "synthetic-pro", "CodexBar Pro", "Build your own widgets.", None),
+    "04_history_dark": ("history", "dark", "synthetic-pro", "CodexBar Pro", "See 90 days of usage.", None),
 }
-WATCH = ("overview", "dark", "synthetic-pro-watch-layout", "CodexBar Pro", "On your wrist.")
+WATCH_2_0_0 = {
+    "watch_01_overview": ("overview", "dark", "synthetic-pro-watch-layout", "CodexBar Pro", "On your wrist.", None),
+}
+SCENES_2_2_1 = {
+    "01_dashboard-overview_dark": (
+        "dashboard-overview", "dark", "synthetic-pro", "CodexBar Pro",
+        "Know your AI limits", "Track usage, resets, and plans together.",
+    ),
+    "02_free-overview_light": (
+        "free-overview", "light", "synthetic-free", "Free plan",
+        "Start free with one account", "Customize your card with 7-day history.",
+    ),
+    "03_widget-builder_light": (
+        "widget-builder", "light", "synthetic-pro", "CodexBar Pro",
+        "Build your own widgets", "Home Screen and Lock Screen tiles.",
+    ),
+    "04_history_dark": (
+        "history", "dark", "synthetic-pro", "CodexBar Pro",
+        "See 90 days of usage", "Spot trends, highs, lows, and resets.",
+    ),
+    "05_dashboard-dark_dark": (
+        "dashboard-dark", "dark", "synthetic-pro", "CodexBar Pro",
+        "Track API balances, too", "OpenRouter, OpenCode Zen, and Moonshot.",
+    ),
+    "06_github-billing_light": (
+        "github-billing", "light", "synthetic-pro", "CodexBar Pro",
+        "Follow GitHub spending", "Included allowances, discounts, and net spend.",
+    ),
+    "07_alerts_light": (
+        "alerts", "light", "synthetic-pro", "CodexBar Pro",
+        "Get alerted before limits", "Set warning, critical, and balance thresholds.",
+    ),
+    "08_accounts_dark": (
+        "accounts", "dark", "synthetic-pro", "CodexBar Pro",
+        "Group work and personal", "Organize accounts across your AI tools.",
+    ),
+}
+WATCH_2_2_1 = {
+    "watch_01_overview": ("overview", "dark", "synthetic-pro-watch-layout", "CodexBar Pro", "On your wrist", None),
+    "watch_02_balances": ("balances", "dark", "synthetic-pro-watch-layout", "CodexBar Pro", "API balances", None),
+}
 
 
 class ValidationError(ValueError):
@@ -53,23 +93,43 @@ def asset_path(root, relative):
     return path
 
 
+def expected_catalog(manifest):
+    schema = manifest.get("schema_version")
+    release = manifest.get("release")
+    if schema == 1 and release == "2.0.0":
+        expected = {
+            f"{device}_{scene}": (device, definition)
+            for device in ("iphone", "ipad")
+            for scene, definition in SCENES_2_0_0.items()
+        }
+        expected.update({identifier: ("watch", definition) for identifier, definition in WATCH_2_0_0.items()})
+        return release, expected, "Expected four iPhone, four iPad and one Watch scene"
+    if schema == 2 and release == "2.2.1":
+        expected = {
+            f"{device}_{scene}": (device, definition)
+            for device in ("iphone", "ipad")
+            for scene, definition in SCENES_2_2_1.items()
+        }
+        expected.update({identifier: ("watch", definition) for identifier, definition in WATCH_2_2_1.items()})
+        return release, expected, "Expected eight iPhone, eight iPad and two Watch scenes"
+    raise ValidationError("Unsupported manifest")
+
+
 def validate_manifest(manifest):
-    require(manifest.get("schema_version") == 1 and manifest.get("release") == "2.0.0", "Unsupported manifest")
+    release, expected, count_message = expected_catalog(manifest)
     assets = manifest.get("assets", [])
-    expected = {f"{device}_{scene}": (device, definition) for device in ("iphone", "ipad") for scene, definition in SCENES.items()}
-    expected["watch_01_overview"] = ("watch", WATCH)
     identifiers = [asset.get("id") for asset in assets]
     require(len(identifiers) == len(set(identifiers)), "Duplicate asset IDs")
-    require(set(identifiers) == set(expected), "Expected four iPhone, four iPad and one Watch scene")
+    require(set(identifiers) == set(expected), count_message)
     for asset in assets:
         identifier = asset["id"]
         device, definition = expected[identifier]
         require(asset.get("device") == device, f"Wrong device: {identifier}")
         require((asset.get("width"), asset.get("height")) == SIZES[device], f"Wrong dimensions: {identifier}")
-        fields = ("scene", "appearance", "entitlement_fixture", "caption", "subtitle")
+        fields = ("scene", "appearance", "entitlement_fixture", "caption", "subtitle", "detail")
         require(tuple(asset.get(field) for field in fields) == definition, f"Wrong scene, plan or caption: {identifier}")
         for field, folder in (("raw_path", "raw"), ("output_path", "screenshots")):
-            require(asset.get(field) == f"release-assets/2.0.0/{folder}/{identifier}.png", f"Wrong {field}: {identifier}")
+            require(asset.get(field) == f"release-assets/{release}/{folder}/{identifier}.png", f"Wrong {field}: {identifier}")
     return assets
 
 
@@ -110,28 +170,37 @@ def png_info(path):
     return {"width": width, "height": height, "bit_depth": depth, "color_type": "RGB8", "sha256": sha256(path)}
 
 
+def validate_rect(rect, field, width, height):
+    require(isinstance(rect, dict) and set(rect) == {"x", "y", "width", "height"}, f"Missing geometry: {field}")
+    require(all(isinstance(value, (int, float)) and math.isfinite(value) for value in rect.values()), f"Invalid geometry: {field}")
+    require(rect["x"] >= 0 and rect["y"] >= 0 and rect["width"] > 0 and rect["height"] > 0, f"Invalid rectangle: {field}")
+    require(rect["x"] + rect["width"] <= width + 1e-6 and rect["y"] + rect["height"] <= height + 1e-6, f"Rectangle outside canvas: {field}")
+    return rect
+
+
 def validate_geometry(geometry, width, height):
     source = geometry.get("source_rect")
     require(source == {"x": 0, "y": 0, "width": width, "height": height}, "Source viewport was cropped")
     require(geometry.get("cropped") is False, "Composition claims a cropped viewport")
     rectangles = {}
     for field in ("screenshot_rect", "caption_rect", "subtitle_rect"):
-        rect = geometry.get(field, {})
-        require(set(rect) == {"x", "y", "width", "height"}, f"Missing geometry: {field}")
-        require(all(isinstance(value, (int, float)) and math.isfinite(value) for value in rect.values()), f"Invalid geometry: {field}")
-        require(rect["x"] >= 0 and rect["y"] >= 0 and rect["width"] > 0 and rect["height"] > 0, f"Invalid rectangle: {field}")
-        require(rect["x"] + rect["width"] <= width + 1e-6 and rect["y"] + rect["height"] <= height + 1e-6, f"Rectangle outside canvas: {field}")
-        rectangles[field] = rect
+        rectangles[field] = validate_rect(geometry.get(field), field, width, height)
+    if geometry.get("detail_rect") is not None:
+        rectangles["detail_rect"] = validate_rect(geometry["detail_rect"], "detail_rect", width, height)
     screen = rectangles["screenshot_rect"]
     scale = geometry.get("scale")
     require(isinstance(scale, (int, float)) and 0 < scale <= 1, "Invalid screenshot scale")
     require(math.isclose(screen["width"] / width, scale, abs_tol=1e-8), "Screenshot width was stretched")
     require(math.isclose(screen["height"] / height, scale, abs_tol=1e-8), "Screenshot height was stretched")
-    for field in ("caption_rect", "subtitle_rect"):
-        label = rectangles[field]
-        require(label["y"] + label["height"] < screen["y"], "Caption overlaps app controls")
+    for field in ("caption_rect", "subtitle_rect", "detail_rect"):
+        if field in rectangles:
+            label = rectangles[field]
+            require(label["y"] + label["height"] < screen["y"], "Caption overlaps app controls")
     caption, subtitle = rectangles["caption_rect"], rectangles["subtitle_rect"]
     require(caption["y"] + caption["height"] < subtitle["y"], "Caption and subtitle overlap")
+    if "detail_rect" in rectangles:
+        detail = rectangles["detail_rect"]
+        require(subtitle["y"] + subtitle["height"] < detail["y"], "Subtitle and detail overlap")
 
 
 def compare_provenance_fields(actual, expected, fields, message):

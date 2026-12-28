@@ -2,7 +2,7 @@
 
 This document tracks the work required to ship CodexBar for iOS and iPadOS through TestFlight and App Store review.
 
-Status last reviewed: December 27, 2026
+Status last reviewed: December 28, 2026
 
 ## CodexBar 2.2.1 release preparation
 
@@ -33,14 +33,20 @@ The text is [release_notes.txt](fastlane/metadata/en-US/release_notes.txt),
 
 Developer Experience entries ([#631](https://github.com/hemsoft-dev/codexbar-ios/issues/631),
 [#632](https://github.com/hemsoft-dev/codexbar-ios/issues/632),
-[#633](https://github.com/hemsoft-dev/codexbar-ios/issues/633), and
-[#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634)) are excluded
-from What's New. The
+[#633](https://github.com/hemsoft-dev/codexbar-ios/issues/633),
+[#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634), and
+[#641](https://github.com/hemsoft-dev/codexbar-ios/issues/641)) are excluded
+from What's New. Under
+[#641](https://github.com/hemsoft-dev/codexbar-ios/issues/641), the 2.2.1
+submission refreshes the
+[subtitle](fastlane/metadata/en-US/subtitle.txt),
 [promotional text](fastlane/metadata/en-US/promotional_text.txt),
+[keywords](fastlane/metadata/en-US/keywords.txt),
 [description](fastlane/metadata/en-US/description.txt),
-[review notes](fastlane/metadata/review_information/notes.txt),
-[privacy policy](PRIVACY.md), and public screenshots remain accurate and
-unchanged for 2.2.1.
+[review notes](fastlane/metadata/review_information/notes.txt), and public
+storefront gallery (`release-assets/2.2.1/captions.json`: eight iPhone, eight
+iPad, and two Apple Watch images) while keeping the uploaded Release binary
+(`2.2.1` build `8`, `c6f63d7`) and [privacy policy](PRIVACY.md) unchanged.
 
 ## CodexBar 2.2.0 release preparation
 

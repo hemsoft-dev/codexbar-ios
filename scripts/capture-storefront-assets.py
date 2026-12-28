@@ -20,8 +20,9 @@ def clean_environment():
               ('HOME', 'USER', 'LOGNAME', 'TMPDIR', '__CF_USER_TEXT_ENCODING') if os.environ.get(key)}
     if not Path(result.get('HOME', '')).is_absolute():
         raise ValueError('An existing absolute HOME is required')
+    developer_dir = os.environ.get('DEVELOPER_DIR', '/Applications/Xcode.app/Contents/Developer')
     result.update(PATH='/usr/bin:/bin:/usr/sbin:/sbin',
-                  DEVELOPER_DIR='/Applications/Xcode.app/Contents/Developer',
+                  DEVELOPER_DIR=developer_dir,
                   LANG='en_US.UTF-8', LC_ALL='en_US.UTF-8', TERM='dumb')
     return result
 
@@ -58,7 +59,7 @@ def committed_source(root):
     return run('git', 'rev-parse', 'HEAD', cwd=root)
 
 
-def bundle_inventory(app):
+def bundle_inventory(app, expected_version='2.0.0'):
     app = Path(app).resolve()
     if list(app.rglob('*.xctest')):
         raise ValueError(f'The final app contains an XCTest bundle: {app}')
@@ -68,7 +69,7 @@ def bundle_inventory(app):
     signatures = []
     for bundle in bundles:
         info = plistlib.loads((bundle / 'Info.plist').read_bytes())
-        if info['CFBundleShortVersionString'] != '2.0.0' or int(info['CFBundleVersion']) < 5:
+        if info['CFBundleShortVersionString'] != expected_version or int(info['CFBundleVersion']) < 5:
             raise ValueError(f'Unexpected version in {bundle}')
         run('codesign', '--verify', '--strict', bundle)
         signature = subprocess.run(['codesign', '-dv', '--verbose=4', str(bundle)],
@@ -79,7 +80,7 @@ def bundle_inventory(app):
     return {'path': str(app), 'sha256': digest, 'files': files, 'bundles': signatures}
 
 
-def verified_bundle_version(apps):
+def verified_bundle_version(apps, expected_version='2.0.0'):
     versions = set()
     if not apps:
         raise ValueError('No verified app inventories')
@@ -88,7 +89,7 @@ def verified_bundle_version(apps):
             raise ValueError('No verified bundles in app inventory')
         for bundle in app['bundles']:
             version, build_number = bundle['version'], bundle['build']
-            if version != '2.0.0' or not isinstance(build_number, str) or not build_number.isdigit() or int(build_number) < 5:
+            if version != expected_version or not isinstance(build_number, str) or not build_number.isdigit() or int(build_number) < 5:
                 raise ValueError('Unexpected verified bundle version')
             versions.add((version, build_number))
     if len(versions) != 1:
@@ -97,7 +98,7 @@ def verified_bundle_version(apps):
     return {'version': version, 'build': build_number}
 
 
-def read_devices(path):
+def read_devices(path, owner='issue-469', name_prefix='CodexBar-469-'):
     devices = json.loads(Path(path).read_text())
     if not isinstance(devices, dict) or set(devices) != {'iphone', 'ipad', 'watch'}:
         raise ValueError('Supply exactly the three issue-owned device families')
@@ -108,22 +109,27 @@ def read_devices(path):
     seen = set()
     for family, device in devices.items():
         actual, runtime = by_id[device['simulator_udid']]
-        if (device.get('owner') != 'issue-469' or not actual['name'].startswith('CodexBar-469-')
+        if (device.get('owner') != owner or not actual['name'].startswith(name_prefix)
                 or not actual.get('isAvailable', False) or actual['udid'] in seen):
             raise ValueError(f'Not an issue-owned {family} simulator')
         seen.add(actual['udid'])
         verified[family] = {'simulator_udid': actual['udid'], 'name': actual['name'],
-                            'runtime': runtime, 'owner': 'issue-469'}
+                            'runtime': runtime, 'owner': owner}
     return verified
 
 
 def build(args):
+    expected_version = getattr(args, 'release', '2.0.0')
+    owner = getattr(args, 'owner', 'issue-469')
+    name_prefix = getattr(args, 'name_prefix', 'CodexBar-469-')
     source = committed_source(args.root)
     work = args.work_dir.resolve()
     if work.is_relative_to(args.root.resolve()):
         raise ValueError('Native build products belong outside the repository')
     work.mkdir(parents=True, exist_ok=False)
-    devices = read_devices(args.devices)
+    devices = read_devices(args.devices) if (owner == 'issue-469' and name_prefix == 'CodexBar-469-') else read_devices(
+        args.devices, owner=owner, name_prefix=name_prefix
+    )
     commands = []
     apps = {}
     for family, scheme, platform, product in [
@@ -143,12 +149,16 @@ def build(args):
         print(f'Building {family} at {source}; log: {log}', flush=True)
         run(*command, cwd=args.root, log=log)
         commands.append({'arguments': command, 'log': str(log), 'log_sha256': sha256(log)})
-        apps[family] = bundle_inventory(derived / 'Build/Products' / product)
+        apps[family] = (bundle_inventory(derived / 'Build/Products' / product)
+                        if expected_version == '2.0.0'
+                        else bundle_inventory(derived / 'Build/Products' / product, expected_version=expected_version))
         if committed_source(args.root) != source:
             raise ValueError('Source changed during the final build')
     source_files = {name: sha256(args.root / name) for name in
                     run('git', 'ls-files', cwd=args.root).splitlines() if (args.root / name).is_file()}
-    receipt = {'source_commit': source, 'source_files': source_files, 'apps': apps, **verified_bundle_version(apps),
+    version_info = (verified_bundle_version(apps) if expected_version == '2.0.0'
+                    else verified_bundle_version(apps, expected_version=expected_version))
+    receipt = {'source_commit': source, 'source_files': source_files, 'apps': apps, **version_info,
                'xcode': run('xcodebuild', '-version'), 'devices': devices, 'commands': commands,
                'completed_at': now(), 'environment_keys': sorted(clean_environment())}
     write_json(work / 'build-provenance.json', receipt)
@@ -165,6 +175,9 @@ def wait_ready(path, scene):
 
 
 def capture(args):
+    expected_version = getattr(args, 'release', '2.0.0')
+    owner = getattr(args, 'owner', 'issue-469')
+    name_prefix = getattr(args, 'name_prefix', 'CodexBar-469-')
     if args.receipt.exists():
         raise ValueError(f'Refusing to overwrite capture provenance: {args.receipt}')
     source = committed_source(args.root)
@@ -173,14 +186,20 @@ def capture(args):
         raise ValueError('Build and checked-out source revisions differ')
     actual_apps = {}
     for family, info in build_receipt['apps'].items():
-        actual_apps[family] = bundle_inventory(info['path'])
+        actual_apps[family] = (bundle_inventory(info['path'])
+                               if expected_version == '2.0.0'
+                               else bundle_inventory(info['path'], expected_version=expected_version))
         if actual_apps[family]['sha256'] != info['sha256']:
             raise ValueError('Final build has changed')
-    actual_version = verified_bundle_version(actual_apps)
+    actual_version = (verified_bundle_version(actual_apps)
+                      if expected_version == '2.0.0'
+                      else verified_bundle_version(actual_apps, expected_version=expected_version))
     if any(build_receipt.get(key) != value for key, value in actual_version.items()):
         raise ValueError('Build receipt differs from verified bundle versions')
     manifest = json.loads(args.manifest.read_text())
-    devices = read_devices(args.devices)
+    devices = read_devices(args.devices) if (owner == 'issue-469' and name_prefix == 'CodexBar-469-') else read_devices(
+        args.devices, owner=owner, name_prefix=name_prefix
+    )
     receipt = {key: build_receipt[key] for key in ('source_commit', 'build', 'xcode')}
     receipt.update(devices=devices, captures={}, build_receipt_sha256=sha256(args.build_receipt))
     write_json(args.receipt, receipt)
@@ -201,7 +220,9 @@ def capture(args):
                 '--wifiBars', '3', '--cellularBars', '4', '--batteryState', 'charged', '--batteryLevel', '100')
         run('xcrun', 'simctl', 'install', udid, app)
         installed = run('xcrun', 'simctl', 'get_app_container', udid, bundle_id, 'app')
-        if bundle_inventory(installed)['sha256'] != build_receipt['apps']['watch' if watch else 'iphone']['sha256']:
+        installed_inv = (bundle_inventory(installed) if expected_version == '2.0.0'
+                         else bundle_inventory(installed, expected_version=expected_version))
+        if installed_inv['sha256'] != build_receipt['apps']['watch' if watch else 'iphone']['sha256']:
             raise ValueError(f'The installed {family} app differs from the final build')
         container = Path(run('xcrun', 'simctl', 'get_app_container', udid, bundle_id, 'data'))
         ready = container / 'Library/Caches' / ('app-store-watch-screenshot-ready' if watch else 'app-store-screenshot-ready')
@@ -259,6 +280,9 @@ def main():
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--output-root', type=Path)
     parser.add_argument('--receipt', type=Path)
+    parser.add_argument('--release', default='2.0.0', help='Expected bundle marketing version (default: 2.0.0)')
+    parser.add_argument('--owner', default='issue-469', help='Expected simulator owner label (default: issue-469)')
+    parser.add_argument('--name-prefix', default='CodexBar-469-', help='Expected simulator name prefix (default: CodexBar-469-)')
     parser.add_argument('--settle-seconds', type=float, default=15,
                         help='Allow native layout and the simulator status bar to settle, between 0 and 30 seconds')
     args = parser.parse_args()

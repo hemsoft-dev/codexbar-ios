@@ -30,39 +30,39 @@ IOS_RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
 WATCH_RUNTIME = "com.apple.CoreSimulator.SimRuntime.watchOS-27-0"
 
 
-def inventories(build="6"):
+def inventories(build="6", version="2.0.0"):
     return {
         "iphone": {
             "path": "/synthetic/CodexBarIOS.app", "sha256": "b" * 64, "files": {},
             "bundles": [
-                {"bundle": ".", "version": "2.0.0", "build": build},
-                {"bundle": "PlugIns/Widget.appex", "version": "2.0.0", "build": build},
-                {"bundle": "Watch/Companion.app", "version": "2.0.0", "build": build},
-                {"bundle": "Watch/Companion.app/PlugIns/Complication.appex", "version": "2.0.0", "build": build},
+                {"bundle": ".", "version": version, "build": build},
+                {"bundle": "PlugIns/Widget.appex", "version": version, "build": build},
+                {"bundle": "Watch/Companion.app", "version": version, "build": build},
+                {"bundle": "Watch/Companion.app/PlugIns/Complication.appex", "version": version, "build": build},
             ],
         },
         "watch": {
             "path": "/synthetic/CodexBarWatch.app", "sha256": "c" * 64, "files": {},
             "bundles": [
-                {"bundle": ".", "version": "2.0.0", "build": build},
-                {"bundle": "PlugIns/Complication.appex", "version": "2.0.0", "build": build},
+                {"bundle": ".", "version": version, "build": build},
+                {"bundle": "PlugIns/Complication.appex", "version": version, "build": build},
             ],
         },
     }
 
 
-def device_inputs():
-    return {family: {"simulator_udid": family + "-owned-id", "owner": "issue-469",
+def device_inputs(owner="issue-469"):
+    return {family: {"simulator_udid": family + "-owned-id", "owner": owner,
                      "name": "Stale " + family, "runtime": "iOS 1.0",
                      "runtime_system_version": {"ProductVersion": "1.0"}}
             for family in ("iphone", "ipad", "watch")}
 
 
-def simulator_inventory():
+def simulator_inventory(name_prefix="CodexBar-469-"):
     return {"devices": {
-        IOS_RUNTIME: [{"udid": family + "-owned-id", "name": "CodexBar-469-Actual-" + family,
+        IOS_RUNTIME: [{"udid": family + "-owned-id", "name": name_prefix + "Actual-" + family,
                        "isAvailable": True} for family in ("iphone", "ipad")],
-        WATCH_RUNTIME: [{"udid": "watch-owned-id", "name": "CodexBar-469-Actual-watch", "isAvailable": True}],
+        WATCH_RUNTIME: [{"udid": "watch-owned-id", "name": name_prefix + "Actual-watch", "isAvailable": True}],
     }}
 
 
@@ -72,6 +72,12 @@ def tree_bytes(root):
 
 
 class StorefrontCaptureTests(unittest.TestCase):
+    if not hasattr(unittest.TestCase, "enterContext"):
+        def enterContext(self, manager):
+            value = manager.__enter__()
+            self.addCleanup(manager.__exit__, None, None, None)
+            return value
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="storefront-capture-contract-")
         self.addCleanup(self.temp.cleanup)
@@ -110,7 +116,7 @@ class StorefrontCaptureTests(unittest.TestCase):
                 return types.SimpleNamespace(returncode=0)
             raise AssertionError(f"Unexpected command: {arguments}")
 
-        def inventory(path):
+        def inventory(path, expected_version="2.0.0"):
             family = "watch" if Path(path).name == "CodexBarWatch.app" else "iphone"
             result = copy.deepcopy(apps[family])
             result["path"] = str(path)
@@ -330,6 +336,42 @@ class StorefrontCaptureTests(unittest.TestCase):
         reader.assert_not_called()
         self.assertFalse(args.receipt.exists())
         self.run_guard.assert_not_called()
+
+    def test_2_2_1_release_owner_and_prefix_options_are_enforced_for_build_and_capture(self):
+        self.devices.write_text(json.dumps(device_inputs(owner="issue-641")))
+        self.run_guard.side_effect = None
+        self.run_guard.return_value = json.dumps(simulator_inventory(name_prefix="CodexBar-641-"))
+        actual_devices = CAPTURE.read_devices(self.devices, owner="issue-641", name_prefix="CodexBar-641-")
+        self.assertEqual(actual_devices["iphone"]["owner"], "issue-641")
+        self.assertTrue(actual_devices["iphone"]["name"].startswith("CodexBar-641-"))
+        with self.assertRaises(ValueError):
+            CAPTURE.read_devices(self.devices, owner="issue-469", name_prefix="CodexBar-469-")
+
+        apps_221 = inventories(build="8", version="2.2.1")
+        self.assertEqual(CAPTURE.verified_bundle_version(apps_221, expected_version="2.2.1"),
+                         {"version": "2.2.1", "build": "8"})
+        args, _, _ = self.fake_build(apps=apps_221, work=self.folder / "build-221")
+        args.release = "2.2.1"
+        args.owner = "issue-641"
+        args.name_prefix = "CodexBar-641-"
+        CAPTURE.build(args)
+        build_receipt_path = args.work_dir / "build-provenance.json"
+        build_receipt = json.loads(build_receipt_path.read_text())
+        self.assertEqual((build_receipt["version"], build_receipt["build"]), ("2.2.1", "8"))
+
+        capture_dir = Path(tempfile.mkdtemp(prefix="capture-221-", dir=self.folder))
+        manifest = capture_dir / "captions.json"
+        manifest.write_text(json.dumps({"assets": []}))
+        capture_args = argparse.Namespace(
+            root=self.repo, devices=self.devices, build_receipt=build_receipt_path,
+            manifest=manifest, receipt=capture_dir / "capture-provenance.json",
+            output_root=capture_dir / "images", settle_seconds=0,
+            release="2.2.1", owner="issue-641", name_prefix="CodexBar-641-",
+        )
+        CAPTURE.capture(capture_args)
+        capture_receipt = json.loads(capture_args.receipt.read_text())
+        self.assertEqual(capture_receipt["build"], "8")
+        self.assertEqual(capture_receipt["source_commit"], SOURCE)
 
 
 if __name__ == "__main__":

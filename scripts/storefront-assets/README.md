@@ -1,9 +1,12 @@
 # Storefront image composition
 
-The [2.0 caption manifest](../../release-assets/2.0.0/captions.json) defines four
-iPhone images, four iPad images and one Watch overview. Each public image shows
-its plan outside the complete native app viewport. The Free plan image uses one
-account and seven days of history. All other images require their Pro fixture.
+The [2.2.1 caption manifest](../../release-assets/2.2.1/captions.json) defines
+eight iPhone images, eight iPad images, and two Watch scenes (while keeping full
+compatibility with the historical
+[2.0 caption manifest](../../release-assets/2.0.0/captions.json)). Each public
+image shows its plan outside the complete native app viewport. The Free plan
+image uses one account and seven days of history. All other images require their
+Pro fixture.
 
 `compose.swift` draws captions with AppKit and fits the entire native screenshot
 proportionally below them. It does not replace, crop, repaint or cover app
@@ -17,15 +20,41 @@ manifest and tooling stay in the repository. Never use the historical
 1.x image directories as output. The compositor does not build, boot or launch
 anything, and does not contact App Store Connect.
 
+Build and capture the 2.2.1 storefront assets on issue-owned simulators with
+the selected Xcode toolchain:
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer python3 \
+  scripts/capture-storefront-assets.py build \
+  --root "$PWD" \
+  --devices /tmp/codexbar-641-validation/devices.json \
+  --work-dir /tmp/codexbar-641-validation/build \
+  --release 2.2.1 \
+  --owner issue-641 \
+  --name-prefix CodexBar-641-
+
+DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer python3 \
+  scripts/capture-storefront-assets.py capture \
+  --root "$PWD" \
+  --devices /tmp/codexbar-641-validation/devices.json \
+  --build-receipt /tmp/codexbar-641-validation/build/build-provenance.json \
+  --manifest release-assets/2.2.1/captions.json \
+  --output-root /tmp/codexbar-641-validation/artifacts \
+  --receipt /tmp/codexbar-641-validation/capture-provenance.json \
+  --release 2.2.1 \
+  --owner issue-641 \
+  --name-prefix CodexBar-641-
+```
+
 Run the compositor with the selected Xcode toolchain:
 
 ```sh
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift \
+DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer xcrun swift \
   scripts/storefront-assets/compose.swift \
-  --manifest release-assets/2.0.0/captions.json \
-  --root /tmp/codexbar-469-validation/artifacts \
-  --provenance /tmp/codexbar-469-validation/capture-provenance.json \
-  --report /tmp/codexbar-469-validation/composition.json
+  --manifest release-assets/2.2.1/captions.json \
+  --root /tmp/codexbar-641-validation/artifacts \
+  --provenance /tmp/codexbar-641-validation/capture-provenance.json \
+  --report /tmp/codexbar-641-validation/composition.json
 ```
 
 Capture provenance uses this shape. The values below describe the schema and
@@ -68,10 +97,10 @@ Validate all images and their composition evidence locally:
 
 ```sh
 python3 scripts/storefront-assets/validate.py \
-  --manifest release-assets/2.0.0/captions.json \
-  --root /tmp/codexbar-469-validation/artifacts \
-  --provenance /tmp/codexbar-469-validation/capture-provenance.json \
-  --report /tmp/codexbar-469-validation/composition.json \
+  --manifest release-assets/2.2.1/captions.json \
+  --root /tmp/codexbar-641-validation/artifacts \
+  --provenance /tmp/codexbar-641-validation/capture-provenance.json \
+  --report /tmp/codexbar-641-validation/composition.json \
   --source-commit ACTUAL_FULL_SOURCE_SHA
 ```
 
