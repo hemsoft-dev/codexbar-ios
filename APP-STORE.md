@@ -341,9 +341,10 @@ As of December 27, 2026, **2.2.0 build 7** (`v2.2.0-build7`, `302ead9f`) is
 live on the App Store (released December 24, 2026 at 4:04 PM EST, Free,
 `READY_FOR_SALE`, verified via Apple's public lookup and read-only App Store
 Connect GET; [#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634)).
-Version **2.2.1 build 8** is in release preparation across all fourteen project
-configurations under [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639)
-(dated December 27, 2026 in [CHANGELOG.md](CHANGELOG.md#221---2026-12-27)).
+Version **2.2.1 build 8** (`v2.2.1-build8-rc1`, `c6f63d7d`) was submitted for
+App Review on December 28, 2026 (`WAITING_FOR_REVIEW`, manual release) under
+[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (dated
+December 28, 2026 in [CHANGELOG.md](CHANGELOG.md#221---2026-12-28)).
 The earlier 2.0 launch sequence and 2.1.0 preparation notes below are retained
 history.
 
