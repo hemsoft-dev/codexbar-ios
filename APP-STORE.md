@@ -6,10 +6,11 @@ Status last reviewed: December 28, 2026
 
 ## CodexBar 2.2.1 release preparation
 
-Prepared December 27, 2026 under
-[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (authorized mode:
-**Upload**, stopping after `upload-processed` with no App Store Connect version
-creation, build selection, metadata write, or App Review submission).
+Prepared December 27, 2026 and submitted for App Review on December 28, 2026
+under [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (expanded
+from **Upload** to **Submit** mode after Franz approved the refreshed storefront
+contact sheet, metadata, and submission of `2.2.1` build `8` with manual
+release).
 
 ### Boundary (2.2.1)
 
@@ -18,7 +19,7 @@ creation, build selection, metadata write, or App Review submission).
 | Live version | 2.2.0 build 7, public since December 24, 2026 (4:04 PM EST / `2026-12-24T21:04:58Z`) | Apple's public lookup (`https://itunes.apple.com/lookup?bundleId=com.hemsoft.CodexBarIOS&country=us`) and read-only App Store Connect GET on December 27, 2026 report `2.2.0`, Free, `READY_FOR_SALE` (`MANUAL`) |
 | Live source | `302ead9f6c54d9d83572dc3e8c1423c57cfa206c`, tags `v2.2.0-build7` and `v2.2.0-build7-rc2` | [Qualification, archive, and submission (2.2.0)](#qualification-archive-and-submission-220) |
 | App Store Connect before upload | Read on December 27, 2026 (read-only GET, app `6787769891`): `2.2.0` `READY_FOR_SALE` (`MANUAL`), no `2.2.1` version, latest build `7` (`VALID`), no build `8` | [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) |
-| Candidate | 2.2.1 build 8 across all fourteen project configurations | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.1 changelog](CHANGELOG.md#221---2026-12-27) |
+| Candidate | 2.2.1 build 8 across all fourteen project configurations, frozen at `c6f63d7deca11f4020528ec84ac123b0293a7cdb`, tag `v2.2.1-build8-rc1` | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.1 changelog](CHANGELOG.md#221---2026-12-28) |
 | Audited changes | PRs since `v2.2.0-build7`: [#630](https://github.com/hemsoft-dev/codexbar-ios/pull/630) (`0xdead10cc` widget lock fix, customer-visible), plus Developer Experience PRs [#628](https://github.com/hemsoft-dev/codexbar-ios/pull/628), [#635](https://github.com/hemsoft-dev/codexbar-ios/pull/635), [#636](https://github.com/hemsoft-dev/codexbar-ios/pull/636), [#637](https://github.com/hemsoft-dev/codexbar-ios/pull/637), and [#638](https://github.com/hemsoft-dev/codexbar-ios/pull/638) | `git log v2.2.0-build7..6ee140f --oneline` |
 | On-phone pre-check | Installed and launched 2.2.1 build 8 (`6ee140f`) on `Hemsoft iPhone` (`00008150-0002449C0E04401C`) via Xcode 26.6; both `CodexBarIOS` (PID `49533`) and `CodexBarIOSWidget` (PID `49530`) stayed alive across 30+ minutes with zero `CodexBar` or `dead10cc` crash logs | `xcrun devicectl device info files --domain-type systemCrashLogs` and `device info processes` on December 27, 2026 |
 
@@ -47,6 +48,28 @@ submission refreshes the
 storefront gallery (`release-assets/2.2.1/captions.json`: eight iPhone, eight
 iPad, and two Apple Watch images) while keeping the uploaded Release binary
 (`2.2.1` build `8`, `c6f63d7`) and [privacy policy](PRIVACY.md) unchanged.
+
+### Qualification, archive, and submission (2.2.1)
+
+Qualified on December 27, 2026 for frozen candidate `v2.2.1-build8-rc1`
+(`c6f63d7deca11f4020528ec84ac123b0293a7cdb`) and submitted on December 28, 2026
+(12:24 PM EST / `2026-12-28T17:24:42.936Z`) after Franz approved the refreshed
+App Store page ([#641](https://github.com/hemsoft-dev/codexbar-ios/issues/641) /
+[#642](https://github.com/hemsoft-dev/codexbar-ios/pull/642)) and submission
+with manual release ([#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639)):
+
+| Gate / step | Result |
+| --- | --- |
+| Local 7-gate perfection (`air`, Xcode 26.6) | **7 / 7 PASS** on `c6f63d7` |
+| Hosted CI ([52220175020](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/52220175020), attempt 3) | **PASS** for `c6f63d7`: all 5 quality jobs (`SwiftLint`, `Strict concurrency`, `SwiftPM smoke tests`, `watchOS tests`, `iOS tests`), all 14 UI shards, and `Full iOS UI validation` |
+| Hosted Swift security ([52220177842](https://github.com/hemsoft-dev/codexbar-ios/actions/runs/52220177842)) | **PASS** for `c6f63d7`: 151/151 production files extracted, 4 reviewed findings accepted, 0 blocking |
+| Usage history performance | **PASS locally** on bare-metal `air` (Xcode 26.6); zero regression |
+| Archive and IPA | `~/codexbar-release/2.2.1-build8-c6f63d7/export/CodexBarIOS.ipa` (`12,639,963` bytes, SHA-256 `9f87a69b6fd28f9e014b1076dcfac8791a79f250e73f27b749527bcca9f4f3e6`). All 4 bundles are `2.2.1 (8)` and pass signing, privacy-manifest, and export-compliance verification |
+| Upload and processing | Uploaded once; processed to Build `2bb0b3ff-39d8-4a2d-b218-b982d3b375de`, `2.2.1 (8)`, `VALID`, `APP_STORE_ELIGIBLE`, `usesNonExemptEncryption` false |
+| Version, metadata, and gallery | Version `486d280c-16d5-4e82-816e-b46288a5d70a`, `2.2.1`, iOS, `MANUAL` release, build `8` attached. Refreshed `en-US` `subtitle` (`5a1b03a9-5a9b-489b-927e-cd0d3b6af901`, `30` chars), `promotionalText` (`169`), `keywords` (`99`), `description` (`3,466`), `whatsNew` (`248`), `reviewNotes` (`a042da7e-7dcd-4da5-928c-7b40b33abb16`, `3,926`), and 18 new opaque RGB8 screenshots (`8` `APP_IPHONE_67`, `8` `APP_IPAD_PRO_3GEN_129`, `2` `APP_WATCH_ULTRA`, all `COMPLETE`, `0` errors) all read back equal to `main` (`a82016d`) |
+| Review submission | Review submission `284acfcf-754e-4c7b-9024-cc1ad7f61096`, one item (`appStoreVersion` `2.2.1`), submitted `2026-12-28T17:24:42.936Z` (12:24 PM EST). Submission and version state `WAITING_FOR_REVIEW`, release type `MANUAL` |
+| Public store afterwards | `2.2.0` (`37d90338-efff-40c5-b480-e23d81331fc2`), Free, `READY_FOR_SALE` (`MANUAL`) |
+| Skipped checks | TestFlight external distribution skipped (on-device install/soak verified on `Hemsoft iPhone`, 0 `CodexBar`/`0xdead10cc` crashes); live provider-account checks owned by Franz |
 
 ## CodexBar 2.2.0 release preparation
 
@@ -318,9 +341,10 @@ As of December 27, 2026, **2.2.0 build 7** (`v2.2.0-build7`, `302ead9f`) is
 live on the App Store (released December 24, 2026 at 4:04 PM EST, Free,
 `READY_FOR_SALE`, verified via Apple's public lookup and read-only App Store
 Connect GET; [#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634)).
-Version **2.2.1 build 8** is in release preparation across all fourteen project
-configurations under [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639)
-(dated December 27, 2026 in [CHANGELOG.md](CHANGELOG.md#221---2026-12-27)).
+Version **2.2.1 build 8** (`v2.2.1-build8-rc1`, `c6f63d7d`) was submitted for
+App Review on December 28, 2026 (`WAITING_FOR_REVIEW`, manual release) under
+[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (dated
+December 28, 2026 in [CHANGELOG.md](CHANGELOG.md#221---2026-12-28)).
 The earlier 2.0 launch sequence and 2.1.0 preparation notes below are retained
 history.
 
