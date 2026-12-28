@@ -294,6 +294,14 @@ class PerformanceGateTests(unittest.TestCase):
                 GATE.prepare_output(output)
             self.assertTrue((output / "result.json").exists())
 
+    def test_developer_dir_honors_explicit_override_and_falls_back_to_default(self):
+        self.assertEqual(GATE.resolved_developer_dir({}), GATE.DEFAULT_DEVELOPER_DIR)
+        self.assertEqual(GATE.resolved_developer_dir({"DEVELOPER_DIR": "   "}), GATE.DEFAULT_DEVELOPER_DIR)
+        self.assertEqual(
+            GATE.resolved_developer_dir({"DEVELOPER_DIR": "/Applications/Xcode_26.6.app/Contents/Developer"}),
+            "/Applications/Xcode_26.6.app/Contents/Developer",
+        )
+
     def test_failed_process_and_invalid_json_keep_raw_evidence(self):
         for exit_code, error in ((7, subprocess.CalledProcessError), (0, json.JSONDecodeError)):
             with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as temporary:

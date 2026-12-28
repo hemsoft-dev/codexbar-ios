@@ -16,7 +16,16 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = Path(__file__).with_name("baseline.json")
-ENV = dict(os.environ, DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer", TZ="UTC")
+DEFAULT_DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
+
+
+def resolved_developer_dir(env=None):
+    source = os.environ if env is None else env
+    value = source.get("DEVELOPER_DIR", "").strip()
+    return value or DEFAULT_DEVELOPER_DIR
+
+
+ENV = dict(os.environ, DEVELOPER_DIR=resolved_developer_dir(), TZ="UTC")
 
 
 def prepare_output(path):

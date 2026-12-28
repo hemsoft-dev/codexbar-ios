@@ -16,6 +16,13 @@ building, testing, or releasing the app.
 
 ### Developer Experience
 
+- Diagnose the recurring hosted `usage-history-performance` failures as shared
+  `macos-26` VM variance after verifying zero `UsageHistoryStore` regression on
+  bare metal (`0.986x` to `1.065x`, `1.20%` to `2.66%` CV), honor caller
+  `DEVELOPER_DIR` in `scripts/usage-history-performance/run.py`, pin Xcode 26.6
+  in `usage-history-performance.yml`, and move routine release performance
+  checks off noisy hosted VMs onto quiet bare-metal Macs.
+  ([#633](https://github.com/hemsoft-dev/codexbar-ios/issues/633))
 - Rebalance manual full-CI original UI journeys across four shards per device
   family (`original-1`, `original-2a`, `original-2b`, `original-3`, fourteen
   total UI shards), isolating the two longest journeys into solo shards and

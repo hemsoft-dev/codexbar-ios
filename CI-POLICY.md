@@ -181,8 +181,13 @@ evidence.
 
 Run security analysis for authentication, networking, credential storage,
 analyzer or toolchain changes, and release preparation. Run the Release budget
-for history persistence, chart generation, benchmark or toolchain changes, and
-release preparation. The maintainer requesting any manual run owns inspecting
+locally on a quiet bare-metal Mac (`DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer python3 scripts/usage-history-performance/run.py --output <new-evidence-directory>`)
+for history persistence, chart generation, benchmark, or toolchain changes. Do
+not dispatch `usage-history-performance.yml` on hosted `macos-26` for routine
+release candidates while shared `VirtualMac2,1` hypervisor noise produces
+routine `INCONCLUSIVE` failures; keep that workflow strictly on-demand for
+hosted investigations (see [#633](https://github.com/hemsoft-dev/codexbar-ios/issues/633)).
+The maintainer requesting any manual run owns inspecting
 its result and recording its disposition in the related issue, pull request, or
 release record. A green automatic gate does not imply a manual gate ran.
 
@@ -201,8 +206,10 @@ gh workflow run ci.yml --repo HemSoft/codexbar-ios \
   --ref "$release_candidate_ref"
 gh workflow run security-analysis.yml --repo HemSoft/codexbar-ios \
   --ref "$release_candidate_ref"
-gh workflow run usage-history-performance.yml --repo HemSoft/codexbar-ios \
-  --ref "$release_candidate_ref"
+# Run usage-history performance locally on a quiet bare-metal Mac when history,
+# chart, benchmark, or toolchain code changed (skip hosted macos-26 dispatch):
+# DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer \
+#   python3 scripts/usage-history-performance/run.py --output <new-evidence-directory>
 
 gh run view <run-id> --repo HemSoft/codexbar-ios \
   --json headSha,event,status,conclusion,url,jobs
