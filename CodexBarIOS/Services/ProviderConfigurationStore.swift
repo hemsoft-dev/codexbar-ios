@@ -2465,6 +2465,13 @@ public extension ProviderConfigurationStore {
                 authMethod: .browserSession
             ),
             ProviderAccountConfiguration(
+                id: AppStoreScreenshotFixtureID.claudeAccount,
+                providerID: .claude,
+                accountLabel: "Work Claude",
+                groupID: usageGroup.id,
+                authMethod: .browserSession
+            ),
+            ProviderAccountConfiguration(
                 id: AppStoreScreenshotFixtureID.copilotAccount,
                 providerID: .copilot,
                 accountLabel: "GitHub Copilot",
@@ -2472,6 +2479,13 @@ public extension ProviderConfigurationStore {
                 authMethod: .browserSession,
                 copilotAccountScope: .organization,
                 githubOrganization: "fableton-labs"
+            ),
+            ProviderAccountConfiguration(
+                id: AppStoreScreenshotFixtureID.cursorAccount,
+                providerID: .cursor,
+                accountLabel: "Cursor",
+                groupID: usageGroup.id,
+                authMethod: .browserSession
             ),
             ProviderAccountConfiguration(
                 id: AppStoreScreenshotFixtureID.githubBillingAccount,
@@ -2483,16 +2497,9 @@ public extension ProviderConfigurationStore {
                 githubBillingOwner: "sample-personal"
             ),
             ProviderAccountConfiguration(
-                id: AppStoreScreenshotFixtureID.claudeAccount,
-                providerID: .claude,
-                accountLabel: "Claude Pro",
-                groupID: usageGroup.id,
-                authMethod: .browserSession
-            ),
-            ProviderAccountConfiguration(
                 id: AppStoreScreenshotFixtureID.grokAccount,
                 providerID: .grok,
-                accountLabel: "Sample Grok",
+                accountLabel: "Grok",
                 groupID: usageGroup.id,
                 authMethod: .browserSession
             ),
@@ -2500,13 +2507,6 @@ public extension ProviderConfigurationStore {
                 id: AppStoreScreenshotFixtureID.xSubscriptionAccount,
                 providerID: .xSubscription,
                 accountLabel: "X Subscription",
-                groupID: usageGroup.id,
-                authMethod: .browserSession
-            ),
-            ProviderAccountConfiguration(
-                id: AppStoreScreenshotFixtureID.cursorAccount,
-                providerID: .cursor,
-                accountLabel: "Cursor Pro",
                 groupID: usageGroup.id,
                 authMethod: .browserSession
             ),

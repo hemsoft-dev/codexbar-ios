@@ -93,6 +93,11 @@ struct CodexBarIOSApp: App {
             }
 
             let results = AppStoreScreenshotFixtures.results(for: configurationStore)
+            AppStoreScreenshotFixtures.applyVisualShowcase(
+                for: screenshotConfiguration.scene,
+                results: results,
+                in: configurationStore
+            )
             let historyStore = AppStoreScreenshotFixtures.historyStore(
                 for: results,
                 extendedRange: screenshotConfiguration.scene == .history
@@ -100,7 +105,10 @@ struct CodexBarIOSApp: App {
             if screenshotConfiguration.scene.hasProAccess {
                 AppStoreScreenshotFixtures.seedWidgetPreview(results: results, configurationStore: configurationStore)
             }
-            let refreshService = UsageRefreshService(providers: DemoUsageProvider.samples, initialResults: results)
+            let refreshService = UsageRefreshService(
+                providers: AppStoreScreenshotFixtures.staticProviders(for: results),
+                initialResults: results
+            )
             _refreshService = StateObject(wrappedValue: refreshService)
             let coordinator = PlanAccessCoordinator(
                 entitlement: entitlement, configurationStore: configurationStore,
@@ -287,6 +295,13 @@ struct CodexBarIOSApp: App {
                 appUpdateController: appUpdateController,
                 githubStatusPreferences: githubStatusPreferences,
                 initialRoute: .accounts
+            )
+        case .alerts:
+            SettingsView(
+                configurationStore: configurationStore,
+                appUpdateController: appUpdateController,
+                githubStatusPreferences: githubStatusPreferences,
+                initialRoute: .alerts
             )
         case .providerCopilot:
             NavigationStack {

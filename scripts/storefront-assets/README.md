@@ -1,9 +1,12 @@
 # Storefront image composition
 
-The [2.0 caption manifest](../../release-assets/2.0.0/captions.json) defines four
-iPhone images, four iPad images and one Watch overview. Each public image shows
-its plan outside the complete native app viewport. The Free plan image uses one
-account and seven days of history. All other images require their Pro fixture.
+The [2.2.1 caption manifest](../../release-assets/2.2.1/captions.json) defines
+eight iPhone images, eight iPad images, and two Watch scenes (while keeping full
+compatibility with the historical
+[2.0 caption manifest](../../release-assets/2.0.0/captions.json)). Each public
+image shows its plan outside the complete native app viewport. The Free plan
+image uses one account and seven days of history. All other images require their
+Pro fixture.
 
 `compose.swift` draws captions with AppKit and fits the entire native screenshot
 proportionally below them. It does not replace, crop, repaint or cover app

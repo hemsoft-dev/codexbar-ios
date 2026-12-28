@@ -42,6 +42,22 @@ class StorefrontCompositionTests(unittest.TestCase):
     def test_manifest_has_nine_plan_disclosed_native_scenes(self):
         self.assertEqual(len(VALIDATION.validate_manifest(self.manifest)), 9)
 
+    def test_2_2_1_manifest_has_eighteen_plan_disclosed_native_scenes(self):
+        manifest_221 = json.loads((ROOT / "release-assets/2.2.1/captions.json").read_text())
+        self.assertEqual(len(VALIDATION.validate_manifest(manifest_221)), 18)
+
+    def test_detail_rect_overlapping_subtitle_is_rejected(self):
+        geometry = copy.deepcopy(self.geometry)
+        geometry["detail_rect"] = {"x": 80, "y": 360, "width": 1160, "height": 60}
+        with self.assertRaisesRegex(VALIDATION.ValidationError, "Subtitle and detail overlap"):
+            VALIDATION.validate_geometry(geometry, 1320, 2868)
+
+    def test_detail_rect_overlapping_screenshot_is_rejected(self):
+        geometry = copy.deepcopy(self.geometry)
+        geometry["detail_rect"] = {"x": 80, "y": 380, "width": 1160, "height": 80}
+        with self.assertRaisesRegex(VALIDATION.ValidationError, "overlaps app controls"):
+            VALIDATION.validate_geometry(geometry, 1320, 2868)
+
     def test_pro_screenshot_cannot_be_labelled_free(self):
         self.manifest["assets"][1]["caption"] = "Free plan"
         with self.assertRaisesRegex(VALIDATION.ValidationError, "Wrong scene, plan or caption"):

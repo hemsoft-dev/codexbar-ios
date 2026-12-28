@@ -2,11 +2,18 @@ import Foundation
 
 enum SettingsInitialRoute: Hashable {
     case accounts
+    #if DEBUG
+    case alerts
+    #endif
 
     var destination: SettingsDestination {
         switch self {
         case .accounts:
             .accountsAndGroups
+        #if DEBUG
+        case .alerts:
+            .alerts
+        #endif
         }
     }
 }

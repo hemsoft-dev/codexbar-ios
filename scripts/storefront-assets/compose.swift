@@ -15,6 +15,7 @@ struct Asset: Codable {
     let entitlementFixture: String
     let caption: String
     let subtitle: String
+    let detail: String?
     let rawPath: String
     let outputPath: String
 }
@@ -71,6 +72,7 @@ struct Geometry: Codable {
     let screenshotRect: Rectangle
     let captionRect: Rectangle
     let subtitleRect: Rectangle
+    let detailRect: Rectangle?
     let scale: Double
     let cropped: Bool
 }
@@ -147,11 +149,11 @@ func containedURL(_ path: String, root: URL) throws -> URL {
     return url
 }
 
-func validate(_ asset: Asset, capture: Capture, provenance: Provenance) throws {
+func validate(_ asset: Asset, release: String, capture: Capture, provenance: Provenance) throws {
     let sizes = ["iphone": [1320, 2868], "ipad": [2064, 2752], "watch": [422, 514]]
     try require(sizes[asset.device] == [asset.width, asset.height], "Unexpected native dimensions: \(asset.id)")
-    try require(asset.rawPath == "release-assets/2.0.0/raw/\(asset.id).png", "Unexpected raw path: \(asset.id)")
-    try require(asset.outputPath == "release-assets/2.0.0/screenshots/\(asset.id).png", "Unexpected output path: \(asset.id)")
+    try require(asset.rawPath == "release-assets/\(release)/raw/\(asset.id).png", "Unexpected raw path: \(asset.id)")
+    try require(asset.outputPath == "release-assets/\(release)/screenshots/\(asset.id).png", "Unexpected output path: \(asset.id)")
     let free = asset.scene == "free-overview"
     let fixture = asset.device == "watch" ? "synthetic-pro-watch-layout" : (free ? "synthetic-free" : "synthetic-pro")
     try require(asset.caption == (free ? "Free plan" : "CodexBar Pro"), "Missing plan disclosure: \(asset.id)")
@@ -170,26 +172,75 @@ struct Layout {
     let subtitleTop: CGFloat
     let subtitleHeight: CGFloat
     let subtitleSize: CGFloat
+    let detailTop: CGFloat
+    let detailHeight: CGFloat
+    let detailSize: CGFloat
     let screenshotTop: CGFloat
     let bottom: CGFloat
+    let matPadding: CGFloat
+    let matRadius: CGFloat
+    let shadowBlur: CGFloat
+    let shadowOffsetY: CGFloat
 
-    init(device: String) {
+    init(device: String, hasDetail: Bool) {
         switch device {
         case "watch":
-            (inset, captionTop, captionHeight, captionSize) = (20, 20, 32, 21)
-            (subtitleTop, subtitleHeight, subtitleSize, screenshotTop, bottom) = (64, 36, 26, 120, 20)
+            inset = 18
+            captionTop = 14
+            captionHeight = 26
+            captionSize = 17
+            subtitleTop = 46
+            subtitleHeight = 36
+            subtitleSize = 25
+            detailTop = 0
+            detailHeight = 0
+            detailSize = 0
+            screenshotTop = 94
+            bottom = 18
+            matPadding = 4
+            matRadius = 10
+            shadowBlur = 10
+            shadowOffsetY = -4
         case "ipad":
-            (inset, captionTop, captionHeight, captionSize) = (96, 70, 86, 56)
-            (subtitleTop, subtitleHeight, subtitleSize, screenshotTop, bottom) = (194, 160, 104, 424, 80)
+            inset = 110
+            captionTop = 58
+            captionHeight = 64
+            captionSize = 36
+            subtitleTop = 142
+            subtitleHeight = hasDetail ? 124 : 164
+            subtitleSize = hasDetail ? 92 : 104
+            detailTop = 274
+            detailHeight = hasDetail ? 74 : 0
+            detailSize = 46
+            screenshotTop = hasDetail ? 386 : 424
+            bottom = 66
+            matPadding = 12
+            matRadius = 26
+            shadowBlur = 42
+            shadowOffsetY = -18
         default:
-            (inset, captionTop, captionHeight, captionSize) = (72, 80, 72, 44)
-            (subtitleTop, subtitleHeight, subtitleSize, screenshotTop, bottom) = (190, 184, 82, 440, 72)
+            inset = 80
+            captionTop = 66
+            captionHeight = 62
+            captionSize = 34
+            subtitleTop = 152
+            subtitleHeight = hasDetail ? 140 : 184
+            subtitleSize = hasDetail ? 82 : 82
+            detailTop = 300
+            detailHeight = hasDetail ? 98 : 0
+            detailSize = 42
+            screenshotTop = hasDetail ? 434 : 440
+            bottom = 64
+            matPadding = 12
+            matRadius = 28
+            shadowBlur = 42
+            shadowOffsetY = -18
         }
     }
 }
 
-func color(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> NSColor {
-    NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: 1)
+func color(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, alpha: CGFloat = 1) -> NSColor {
+    NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: alpha)
 }
 
 func textAttributes(size: CGFloat, weight: NSFont.Weight, foreground: NSColor) -> [NSAttributedString.Key: Any] {
@@ -216,6 +267,31 @@ func drawText(_ text: String, in rect: CGRect, size: CGFloat, weight: NSFont.Wei
     )
 }
 
+func drawBackground(in context: CGContext, width: CGFloat, height: CGFloat, dark: Bool, colorSpace: CGColorSpace) {
+    let topColor = dark ? color(11, 18, 32).cgColor : color(251, 248, 243).cgColor
+    let bottomColor = dark ? color(22, 37, 58).cgColor : color(238, 229, 217).cgColor
+    if let linear = CGGradient(colorsSpace: colorSpace, colors: [topColor, bottomColor] as CFArray, locations: [0, 1]) {
+        context.drawLinearGradient(
+            linear,
+            start: CGPoint(x: width / 2, y: height),
+            end: CGPoint(x: width / 2, y: 0),
+            options: [],
+        )
+    }
+    let glowCenter = CGPoint(x: width * 0.5, y: height * 0.84)
+    let glowRadius = max(width, height) * 0.58
+    let glowStart = dark ? color(255, 166, 98, alpha: 0.14).cgColor : color(214, 118, 56, alpha: 0.10).cgColor
+    let glowEnd = dark ? color(255, 166, 98, alpha: 0).cgColor : color(214, 118, 56, alpha: 0).cgColor
+    if let radial = CGGradient(colorsSpace: colorSpace, colors: [glowStart, glowEnd] as CFArray, locations: [0, 1]) {
+        context.drawRadialGradient(
+            radial,
+            startCenter: glowCenter, startRadius: 0,
+            endCenter: glowCenter, endRadius: glowRadius,
+            options: [],
+        )
+    }
+}
+
 func render(_ asset: Asset, rawData: Data) throws -> (Data, Geometry) {
     guard let source = NSBitmapImageRep(data: rawData), let sourceImage = source.cgImage else {
         throw CompositionError(description: "Cannot decode PNG: \(asset.rawPath)")
@@ -234,26 +310,40 @@ func render(_ asset: Asset, rawData: Data) throws -> (Data, Geometry) {
     NSGraphicsContext.current = graphics
     graphics.imageInterpolation = .high
 
-    let dark = asset.appearance == "dark"
-    let background = dark ? color(16, 21, 31) : color(248, 246, 242)
-    let foreground = dark ? color(248, 246, 242) : color(28, 32, 39)
-    let accent = dark ? color(255, 183, 130) : color(156, 67, 25)
-    let pill = dark ? color(55, 40, 34) : color(246, 228, 212)
-    background.setFill()
-    NSBezierPath(rect: CGRect(x: 0, y: 0, width: asset.width, height: asset.height)).fill()
-
-    let layout = Layout(device: asset.device)
     let width = CGFloat(asset.width)
     let height = CGFloat(asset.height)
+    let dark = asset.appearance == "dark"
+    let free = asset.scene == "free-overview"
+    let hasDetail = asset.detail.map { !$0.isEmpty } ?? false
+
+    drawBackground(in: context, width: width, height: height, dark: dark, colorSpace: colorSpace)
+
+    let foreground = dark ? color(248, 246, 242) : color(24, 28, 36)
+    let detailColor = dark ? color(212, 220, 232, alpha: 0.84) : color(78, 84, 96, alpha: 0.88)
+    let accent = free
+        ? (dark ? color(132, 224, 192) : color(20, 114, 86))
+        : (dark ? color(255, 186, 132) : color(166, 68, 22))
+    let pillFill = free
+        ? (dark ? color(24, 58, 50) : color(223, 244, 236))
+        : (dark ? color(56, 40, 34) : color(248, 229, 212))
+    let pillStroke = free
+        ? (dark ? color(74, 148, 126, alpha: 0.55) : color(148, 206, 185, alpha: 0.85))
+        : (dark ? color(255, 186, 132, alpha: 0.35) : color(226, 174, 136, alpha: 0.75))
+
+    let layout = Layout(device: asset.device, hasDetail: hasDetail)
     let captionWidth = (asset.caption as NSString).size(
         withAttributes: textAttributes(size: layout.captionSize, weight: .semibold, foreground: accent),
-    ).width + layout.captionHeight * 0.85
+    ).width + layout.captionHeight * 0.9
     let caption = Rectangle(CGRect(
         x: (width - captionWidth) / 2, y: layout.captionTop, width: captionWidth, height: layout.captionHeight,
     ))
     let captionRect = caption.appKitRect(canvasHeight: asset.height)
-    pill.setFill()
-    NSBezierPath(roundedRect: captionRect, xRadius: captionRect.height / 2, yRadius: captionRect.height / 2).fill()
+    let pillPath = NSBezierPath(roundedRect: captionRect, xRadius: captionRect.height / 2, yRadius: captionRect.height / 2)
+    pillFill.setFill()
+    pillPath.fill()
+    pillStroke.setStroke()
+    pillPath.lineWidth = asset.device == "watch" ? 1 : 2
+    pillPath.stroke()
     try drawText(asset.caption, in: captionRect, size: layout.captionSize, weight: .semibold, foreground: accent)
 
     let subtitle = Rectangle(CGRect(
@@ -262,12 +352,38 @@ func render(_ asset: Asset, rawData: Data) throws -> (Data, Geometry) {
     try drawText(asset.subtitle, in: subtitle.appKitRect(canvasHeight: asset.height), size: layout.subtitleSize,
                  weight: .bold, foreground: foreground)
 
+    var detailRect: Rectangle?
+    if let detail = asset.detail, !detail.isEmpty, layout.detailHeight > 0 {
+        let rect = Rectangle(CGRect(
+            x: layout.inset, y: layout.detailTop, width: width - layout.inset * 2, height: layout.detailHeight,
+        ))
+        try drawText(detail, in: rect.appKitRect(canvasHeight: asset.height), size: layout.detailSize,
+                     weight: .medium, foreground: detailColor)
+        detailRect = rect
+    }
+
     let scale = min((width - layout.inset * 2) / width, (height - layout.screenshotTop - layout.bottom) / height)
-    let screenshot = Rectangle(CGRect(x: (width - width * scale) / 2, y: layout.screenshotTop,
-                                     width: width * scale, height: height * scale))
+    let screenshot = Rectangle(CGRect(
+        x: (width - width * scale) / 2, y: layout.screenshotTop, width: width * scale, height: height * scale,
+    ))
     let screenshotRect = screenshot.appKitRect(canvasHeight: asset.height)
-    let borderRect = screenshotRect.insetBy(dx: -2, dy: -2)
-    (dark ? color(71, 78, 90) : color(214, 213, 210)).setFill()
+
+    // Elevated rounded backing mat sits behind the complete uncropped screenshot.
+    let matRect = screenshotRect.insetBy(dx: -layout.matPadding, dy: -layout.matPadding)
+    let matPath = NSBezierPath(roundedRect: matRect, xRadius: layout.matRadius, yRadius: layout.matRadius)
+    context.saveGState()
+    let shadowColor = dark ? color(0, 0, 0, alpha: 0.55).cgColor : color(32, 26, 20, alpha: 0.16).cgColor
+    context.setShadow(offset: CGSize(width: 0, height: layout.shadowOffsetY), blur: layout.shadowBlur, color: shadowColor)
+    (dark ? color(26, 34, 48) : color(255, 255, 255)).setFill()
+    matPath.fill()
+    context.restoreGState()
+
+    (dark ? color(92, 108, 132, alpha: 0.55) : color(208, 198, 186, alpha: 0.9)).setStroke()
+    matPath.lineWidth = asset.device == "watch" ? 1 : 2
+    matPath.stroke()
+
+    let borderRect = screenshotRect.insetBy(dx: -1.5, dy: -1.5)
+    (dark ? color(68, 78, 94) : color(214, 210, 204)).setFill()
     NSBezierPath(rect: borderRect).fill()
     graphics.cgContext.interpolationQuality = .high
     graphics.cgContext.draw(sourceImage, in: screenshotRect)
@@ -283,7 +399,8 @@ func render(_ asset: Asset, rawData: Data) throws -> (Data, Geometry) {
     try require(CGImageDestinationFinalize(destination), "Cannot finalize PNG: \(asset.id)")
     let geometry = Geometry(
         sourceRect: Rectangle(CGRect(x: 0, y: 0, width: asset.width, height: asset.height)),
-        screenshotRect: screenshot, captionRect: caption, subtitleRect: subtitle, scale: scale, cropped: false,
+        screenshotRect: screenshot, captionRect: caption, subtitleRect: subtitle,
+        detailRect: detailRect, scale: scale, cropped: false,
     )
     return (png as Data, geometry)
 }
@@ -296,7 +413,9 @@ func compose() throws {
     decoder.keyDecodingStrategy = .convertFromSnakeCase
     let manifest = try decoder.decode(CaptionManifest.self, from: manifestData)
     let provenance = try decoder.decode(Provenance.self, from: provenanceData)
-    try require(manifest.schemaVersion == 1 && manifest.release == "2.0.0", "Unsupported caption manifest.")
+    let supported = (manifest.schemaVersion == 1 && manifest.release == "2.0.0")
+        || (manifest.schemaVersion == 2 && manifest.release == "2.2.1")
+    try require(supported, "Unsupported caption manifest.")
     try require(!manifest.assets.isEmpty && Set(manifest.assets.map(\.id)).count == manifest.assets.count, "Empty or duplicate asset IDs.")
     try require(provenance.sourceCommit.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil, "Expected full source commit SHA.")
     try require((Int(provenance.build) ?? 0) >= 5, "Expected build 5 or newer.")
@@ -307,7 +426,7 @@ func compose() throws {
         guard let capture = provenance.captures[asset.id], let device = provenance.devices[asset.device] else {
             throw CompositionError(description: "Capture or device provenance is missing: \(asset.id)")
         }
-        try validate(asset, capture: capture, provenance: provenance)
+        try validate(asset, release: manifest.release, capture: capture, provenance: provenance)
         let rawURL = try containedURL(asset.rawPath, root: options.root)
         let outputURL = try containedURL(asset.outputPath, root: options.root)
         let raw = try Data(contentsOf: rawURL)

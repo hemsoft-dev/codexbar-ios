@@ -9,6 +9,7 @@ enum AppStoreScreenshotScene: String {
     case githubBilling = "github-billing"
     case widgetBuilder = "widget-builder"
     case accounts
+    case alerts
     case providerCopilot = "provider-copilot"
     case history
 
@@ -90,7 +91,8 @@ enum AppStoreScreenshotFixtures {
     static let applicationDefaults = isolatedDefaults()
     static let widgetDefaults = isolatedDefaults()
     private static let widgetAccessGuard: WidgetAccessGuard = {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("screenshot-widget-access-\(UUID().uuidString)")
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screenshot-widget-access-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return WidgetAccessGuard(directory: directory)
     }()
@@ -129,9 +131,9 @@ enum AppStoreScreenshotFixtures {
                         hasZenBalance: sample.creditsRemaining != nil
                     )
                     : configuration.displayName,
-                plan: sample.plan,
-                subtitle: sample.subtitle,
-                bars: captureBars(sample.bars, providerID: sample.providerID),
+                plan: showcasePlan(for: sample),
+                subtitle: showcaseSubtitle(for: sample),
+                bars: captureBars(showcaseBars(sample.bars, providerID: sample.providerID), providerID: sample.providerID),
                 creditsRemaining: sample.creditsRemaining,
                 monetaryMetrics: sample.monetaryMetrics,
                 usageMessages: sample.usageMessages,
@@ -142,15 +144,63 @@ enum AppStoreScreenshotFixtures {
         }
     }
 
+    private static func showcasePlan(for sample: DemoUsageProvider) -> ProviderPlanDescriptor? {
+        switch sample.providerID {
+        case .grok:
+            return ProviderPlanDescriptor(identifier: "grok.pro", displayLabel: "SUPERGROK", accessibilityLabel: "SuperGrok")
+        case .cursor:
+            return ProviderPlanDescriptor(identifier: "cursor.pro", displayLabel: "PRO", accessibilityLabel: "Pro")
+        default:
+            return sample.plan
+        }
+    }
+
+    private static func showcaseSubtitle(for sample: DemoUsageProvider) -> String {
+        switch sample.providerID {
+        case .codex:
+            return "Personal account"
+        case .grok:
+            return "Weekly pool and extra credits"
+        case .xSubscription:
+            return "Shared weekly pool"
+        case .claude:
+            return "Connected account"
+        default:
+            return sample.subtitle
+        }
+    }
+
+    private static func showcaseBars(_ bars: [UsageBar], providerID: ProviderID) -> [UsageBar] {
+        guard providerID == .copilot else { return bars }
+        return bars.map { bar in
+            guard bar.stableKey == "premium-interactions" else { return bar }
+            return UsageBar(
+                id: bar.id, stableKey: bar.stableKey, label: bar.label,
+                used: 84, limit: bar.limit,
+                resetDescription: bar.resetDescription, resetsAt: bar.resetsAt,
+                resetDisplayStyle: bar.resetDisplayStyle,
+                fractionlessUsageText: bar.fractionlessUsageText,
+                projectionCurrent: bar.projectionCurrent,
+                projectionLimit: bar.projectionLimit,
+                projectionPeriodStart: bar.projectionPeriodStart,
+                projectionPeriodEnd: bar.projectionPeriodEnd,
+                showProjectionOnCurrentBar: bar.showProjectionOnCurrentBar,
+                projectionDescriptionOverride: bar.projectionDescriptionOverride,
+                projectionSignificanceOverride: bar.projectionSignificanceOverride,
+                usesMinimumPositivePercent: bar.usesMinimumPositivePercent
+            )
+        }
+    }
+
     private static func captureBars(_ bars: [UsageBar], providerID: ProviderID) -> [UsageBar] {
         let monthlyProvider = [ProviderID.cursor, .githubBilling].contains(providerID)
         return bars.map { bar in
-            guard monthlyProvider || bar.label.localizedCaseInsensitiveContains("monthly") else { return bar }
+            let isMonthly = monthlyProvider || bar.label.localizedCaseInsensitiveContains("monthly")
+            guard isMonthly else { return bar }
             return UsageBar(
                 id: bar.id, stableKey: bar.stableKey, label: bar.label,
                 used: bar.used, limit: bar.limit,
-                resetDescription: "Resets next month",
-                resetDisplayStyle: .verbatim,
+                resetDescription: "Resets next month", resetsAt: nil, resetDisplayStyle: .verbatim,
                 fractionlessUsageText: bar.fractionlessUsageText,
                 projectionCurrent: bar.projectionCurrent,
                 projectionLimit: bar.projectionLimit,
@@ -169,40 +219,154 @@ enum AppStoreScreenshotFixtures {
         extendedRange: Bool = false
     ) -> UsageHistoryStore {
         let store = UsageHistoryStore(defaults: isolatedDefaults())
-        guard let result = results.first(where: { $0.providerID == .codex }) else {
-            return store
+        let dayCount = extendedRange ? 90 : 8
+        let latestDate = captureDate
+
+        for dayOffset in 0..<dayCount {
+            let capturedAt = latestDate.addingTimeInterval(TimeInterval(dayOffset - dayCount + 1) * 86_400)
+            let isFinalSample = dayOffset == dayCount - 1
+            let dailyResults = results.map { result in
+                historicalResult(for: result, dayOffset: dayOffset, dayCount: dayCount, isFinal: isFinalSample, at: capturedAt)
+            }
+            store.record(results: dailyResults, now: latestDate)
         }
 
-        let fractions = extendedRange
-            ? (0..<90).map { 0.22 + Double($0) / 89 * 0.38 }
-            : [0.22, 0.29, 0.35, 0.41, 0.48, 0.52, 0.56, 0.60]
-        let latestDate = captureDate
-        for (index, fraction) in fractions.enumerated() {
-            let capturedAt = latestDate.addingTimeInterval(TimeInterval(index - fractions.count + 1) * 24 * 60 * 60)
-            let bars = result.bars.enumerated().map { barIndex, bar in
-                let adjustedFraction = min(fraction + (barIndex == 0 ? 0 : 0.08), 0.92)
-                return UsageBar(
-                    label: bar.label,
-                    used: bar.limit * adjustedFraction,
-                    limit: bar.limit,
-                    resetDescription: bar.resetDescription,
-                    projectionDescriptionOverride: bar.projectionDescriptionOverride,
-                    projectionSignificanceOverride: bar.projectionSignificanceOverride
-                )
-            }
-            let historicalResult = ProviderUsageResult(
+        return store
+    }
+
+    private static func historicalResult(
+        for result: ProviderUsageResult,
+        dayOffset: Int,
+        dayCount: Int,
+        isFinal: Bool,
+        at capturedAt: Date
+    ) -> ProviderUsageResult {
+        if isFinal {
+            return ProviderUsageResult(
                 accountID: result.accountID,
                 providerID: result.providerID,
                 title: result.title,
                 plan: result.plan,
                 subtitle: result.subtitle,
-                bars: bars,
+                bars: result.bars,
+                creditsRemaining: result.creditsRemaining,
+                monetaryMetrics: result.monetaryMetrics,
                 fetchedAt: capturedAt
             )
-            store.record(results: [historicalResult], now: latestDate)
         }
+        let daysBeforeEnd = dayCount - 1 - dayOffset
+        let scaledBars = result.bars.enumerated().map { barIndex, bar in
+            let finalFraction = bar.limit > 0 ? min(max(bar.used / bar.limit, 0.08), 0.95) : 0
+            let barFraction = bar.limit > 0
+                ? historyBarFraction(
+                    daysBeforeEnd: daysBeforeEnd,
+                    finalFraction: finalFraction,
+                    barIndex: barIndex,
+                    providerID: result.providerID
+                )
+                : 0
+            return UsageBar(
+                stableKey: bar.stableKey,
+                label: bar.label,
+                used: bar.limit * barFraction,
+                limit: bar.limit,
+                resetDescription: bar.resetDescription,
+                projectionDescriptionOverride: bar.projectionDescriptionOverride,
+                projectionSignificanceOverride: bar.projectionSignificanceOverride
+            )
+        }
+        let scaledCredits = result.creditsRemaining.map { finalBalance in
+            let cycleBump = Double(((dayOffset + 3) / 14) % 2) * 3.5
+            return max(finalBalance + Double(daysBeforeEnd) * 0.45 - cycleBump, 1.5)
+        }
+        return ProviderUsageResult(
+            accountID: result.accountID,
+            providerID: result.providerID,
+            title: result.title,
+            plan: result.plan,
+            subtitle: result.subtitle,
+            bars: scaledBars,
+            creditsRemaining: scaledCredits,
+            monetaryMetrics: result.monetaryMetrics,
+            fetchedAt: capturedAt
+        )
+    }
 
-        return store
+    private static func historyBarFraction(
+        daysBeforeEnd: Int,
+        finalFraction: Double,
+        barIndex: Int,
+        providerID: ProviderID
+    ) -> Double {
+        if daysBeforeEnd <= 5 {
+            let currentWeekDrop = [0.0, 0.08, 0.17, 0.27, 0.38, 0.49][daysBeforeEnd]
+            return min(max(finalFraction - currentWeekDrop, 0.08), 0.92)
+        }
+        let phaseShift: Int = switch providerID {
+        case .codex: 0
+        case .claude: 1
+        case .copilot: 2
+        case .cursor: 3
+        case .githubBilling: 4
+        case .grok: 1
+        case .xSubscription: 2
+        case .openCodeZen: 3
+        default: 0
+        }
+        let priorOffset = daysBeforeEnd - 6
+        let weekIndex = priorOffset / 7
+        // Counts backward from peak day before reset (0.80) down to reset trough (0.14).
+        let reverseWeekCurve = [0.80, 0.70, 0.59, 0.48, 0.36, 0.24, 0.14]
+        let curveIndex = (priorOffset + phaseShift) % 7
+        let weekVariation = [0.04, -0.05, 0.07, -0.02, 0.01][weekIndex % 5]
+        let barOffset = Double(barIndex) * 0.04
+        return min(max(reverseWeekCurve[curveIndex] + weekVariation + barOffset, 0.10), 0.89)
+    }
+
+    static func applyVisualShowcase(
+        for scene: AppStoreScreenshotScene,
+        results: [ProviderUsageResult],
+        in store: ProviderConfigurationStore
+    ) {
+        if scene == .dashboardDark {
+            store.updateDashboardCardOrder([
+                AppStoreScreenshotFixtureID.openRouterAccount,
+                AppStoreScreenshotFixtureID.openCodeZenAccount,
+                AppStoreScreenshotFixtureID.moonshotAccount,
+                AppStoreScreenshotFixtureID.grokAccount,
+            ])
+        }
+        if scene == .alerts {
+            store.updateUsageAlertsEnabled(true)
+            store.updateUsageAlertWarningThreshold(0.75)
+            store.updateUsageAlertCriticalThreshold(0.90)
+            store.updateUsageAlertBalanceThreshold(15)
+        }
+        let byID = Dictionary(uniqueKeysWithValues: results.map { ($0.accountID, $0) })
+        applyStyle(.circularRing, accountID: AppStoreScreenshotFixtureID.codexAccount, index: 0, byID: byID, in: store)
+        applyStyle(.semicircularDial, accountID: AppStoreScreenshotFixtureID.claudeAccount, index: 0, byID: byID, in: store)
+        applyStyle(.segmentedBar, accountID: AppStoreScreenshotFixtureID.copilotAccount, index: 0, byID: byID, in: store)
+        applyStyle(.largeNumeric, accountID: AppStoreScreenshotFixtureID.openRouterAccount, index: 0, byID: byID, in: store)
+        applyStyle(.largeNumeric, accountID: AppStoreScreenshotFixtureID.moonshotAccount, index: 0, byID: byID, in: store)
+    }
+
+    private static func applyStyle(
+        _ style: MetricVisualizationStyle,
+        accountID: String,
+        index: Int,
+        byID: [String: ProviderUsageResult],
+        in store: ProviderConfigurationStore
+    ) {
+        guard let metrics = byID[accountID]?.availableMetrics, metrics.indices.contains(index) else { return }
+        store.updateVisualizationStyle(style, accountID: accountID, metricID: metrics[index].id)
+    }
+
+    static func staticProviders(for results: [ProviderUsageResult]) -> [any UsageProvider] {
+        var seen: Set<ProviderID> = []
+        return results.compactMap { result in
+            guard seen.insert(result.providerID).inserted else { return nil }
+            return ScreenshotStaticUsageProvider(result: result)
+        }
     }
 
     static func seedWidgetPreview(
@@ -212,8 +376,10 @@ enum AppStoreScreenshotFixtures {
         let defaults = widgetDefaults
         WidgetSnapshotPublisher.publish(
             results: results,
-            configurationStore: configurationStore, access: SnapshotProAccess(isProLocked: false, proAccessEndsAt: nil),
-            snapshotDefaults: defaults, accessGuard: widgetAccessGuard
+            configurationStore: configurationStore,
+            access: SnapshotProAccess(isProLocked: false, proAccessEndsAt: nil),
+            snapshotDefaults: defaults,
+            accessGuard: widgetAccessGuard
         )
         WidgetSnapshotStore.saveBuilderConfiguration(
             CodexBarWidgetBuilderConfiguration(
@@ -266,6 +432,15 @@ enum AppStoreScreenshotFixtures {
         } catch {
             assertionFailure("Cannot publish screenshot readiness: \(error)")
         }
+    }
+}
+
+private struct ScreenshotStaticUsageProvider: UsageProvider {
+    let result: ProviderUsageResult
+    var providerID: ProviderID { result.providerID }
+
+    func fetchUsage(for configuration: ProviderAccountConfiguration) async throws -> ProviderUsageResult {
+        result
     }
 }
 #endif

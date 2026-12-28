@@ -21,6 +21,11 @@ tracked in
 
 ### Developer Experience
 
+- Refresh the App Store storefront copy, ASO metadata, App Review notes, and
+  18-asset screenshot pipeline (`release-assets/2.2.1/captions.json`, eight
+  iPhone, eight iPad, and two Watch scenes with upgraded deterministic framing
+  and `#if DEBUG` showcase fixtures that leave the Release binary unchanged).
+  ([#641](https://github.com/hemsoft-dev/codexbar-ios/issues/641))
 - Diagnose the recurring hosted `usage-history-performance` failures as shared
   `macos-26` VM variance after verifying zero `UsageHistoryStore` regression on
   bare metal (`0.986x` to `1.065x`, `1.20%` to `2.66%` CV), honor caller
