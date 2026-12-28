@@ -13,7 +13,7 @@ from pro_release_runner import Runner, PhaseFailure, claim_native_device, comman
 from release_evidence import ROOT, digest, load_manifest, now, read, require_pinned, source_snapshot, toolchain, write
 
 PLAN = ROOT / 'scripts/ui-release-shards.json'
-SHARDS = ('original-1', 'original-2', 'original-3', 'supplemental', 'synthetic', 'native')
+SHARDS = ('original-1', 'original-2a', 'original-2b', 'original-3', 'supplemental', 'synthetic', 'native')
 FAMILIES = ('iphone', 'ipad')
 
 
@@ -37,7 +37,7 @@ def load_plan():
             if selected != expected:
                 raise ValueError('Missing, reordered or unexpected shard phases')
             result[name] = [(phase, sorted(manifest['phases'][phase]['tests'])) for phase in expected]
-    original = [test for name in SHARDS[:3] for _, tests in result[name] for test in tests]
+    original = [test for name in SHARDS if name.startswith('original-') for _, tests in result[name] for test in tests]
     if sorted(original) != sorted(manifest['phases']['ui-original']['tests']):
         raise ValueError('Original shard partition omitted, duplicated or substituted a journey')
     return result

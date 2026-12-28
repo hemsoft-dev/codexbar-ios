@@ -17,7 +17,7 @@ const notify = new AsyncFunction('github', 'context', 'core', 'process', script)
 const sha = 'a'.repeat(40), repositoryId = 1285058368, runId = 9001;
 const bot = {id: 41898282, login: 'github-actions[bot]', type: 'Bot'};
 const nativeName = 'iOS UI journeys (iphone, native)';
-const proofName = 'Require exact-head proofs for all twelve shards';
+const proofName = 'Require exact-head proofs for all fourteen shards';
 const plain = value => structuredClone(value);
 
 function fixture() {
@@ -31,7 +31,7 @@ function fixture() {
   const job = (name, conclusion = 'success', steps = []) => ({id: nextId++, name,
     run_id: runId, run_attempt: 2, head_sha: sha, status: 'completed', conclusion, steps});
   const jobs = ['SwiftLint', 'Strict concurrency', 'iOS tests', 'watchOS tests', 'SwiftPM smoke tests'].map(name => job(name));
-  for (const family of ['iphone', 'ipad']) for (const shard of ['original-1', 'original-2', 'original-3', 'supplemental', 'synthetic', 'native']) {
+  for (const family of ['iphone', 'ipad']) for (const shard of ['original-1', 'original-2a', 'original-2b', 'original-3', 'supplemental', 'synthetic', 'native']) {
     jobs.push(job(`iOS UI journeys (${family}, ${shard})`));
   }
   const aggregate = job('Full iOS UI validation', null, [{name: proofName, status: 'completed', conclusion: 'success'}]);
@@ -125,7 +125,7 @@ test('aggregate prerequisite or skipped matrix failures are delivered without ch
 });
 test('native failure is reported only when aggregate starts, with authenticated job source', async () => {
   const f = fixture(); f.jobs.find(j => j.name === nativeName).conclusion = 'failure';
-  assert.equal((await f.invoke()).outcome, 'failure'); assert.match(f.created[0].body, /job\/11/);
+  assert.equal((await f.invoke()).outcome, 'failure'); assert.match(f.created[0].body, /job\/12/);
   assert.equal(f.context.job, 'ios-ui-tests');
 });
 test('missing shard or proof remains unknown; null or skipped completed gate cannot create a false green', async () => {

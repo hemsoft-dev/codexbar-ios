@@ -203,8 +203,9 @@ class CostControls(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
 
     def test_removing_only_cost_mode_preserves_pinned_remaining_workflow(self):
-        # The remaining workflow includes #562's opt-in manual SwiftPM tests
-        # and #631's manual UI-shard prerequisite overlap.
+        # The remaining workflow includes #562's opt-in manual SwiftPM tests,
+        # #631's manual UI-shard prerequisite overlap, and #632's four-shard
+        # original rebalance.
         # Keep the full-text pin, including the unchanged automatic job.
         restored = WORKFLOW.replace(
             'Full release gate, focused account-menu diagnosis, or automatic-cost control',
@@ -219,7 +220,7 @@ class CostControls(unittest.TestCase):
             "          fetch-depth: ${{ inputs.ui_validation_mode == 'automatic-cost' && '0' || '1' }}\n", '', 1,
         ).replace("          ref: ${{ inputs.ui_validation_mode == 'automatic-cost' && github.sha || '' }}\n", '', 1).replace(COST.MANUAL_GUARD, '', 1).replace(" && inputs.ui_validation_mode != 'automatic-cost'", '')
         self.assertEqual(hashlib.sha256(restored.encode()).hexdigest(),
-                         'dbf9e45448dce5c4b1a89b68f01f49f24e4e888f58d815598ceeda5660133a7f')
+                         '2c40dc7a0ef291170fcc47963d09e67c5106b6fe2853bcf80b29e5389fabe15c')
 
     def test_branch_dispatch_pins_only_cost_checkout_to_immutable_sha(self):
         checkout = WORKFLOW.split('    steps:\n', 1)[1].split(COST.MANUAL_GUARD, 1)[0]
@@ -236,7 +237,7 @@ class CostControls(unittest.TestCase):
         self.assertIn("&& '0' || '1'", WORKFLOW)
         self.assertEqual(WORKFLOW.count("if: ${{ github.event_name == 'workflow_dispatch' && inputs.ui_validation_mode != 'automatic-cost' }}"), 4)
         self.assertIn("inputs.ui_validation_mode != 'account-menu-comparison' && inputs.ui_validation_mode != 'automatic-cost' && success()", WORKFLOW)
-        self.assertIn('shard: [original-1, original-2, original-3, supplemental, synthetic, native]', WORKFLOW)
+        self.assertIn('shard: [original-1, original-2a, original-2b, original-3, supplemental, synthetic, native]', WORKFLOW)
         self.assertIn('timeout-minutes: 90', WORKFLOW)
         self.assertEqual(WORKFLOW.count('test_ci_policy.py'), 1)
 

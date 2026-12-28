@@ -283,7 +283,7 @@ jobs:
       fail-fast: false
       matrix:
         family: [iphone, ipad]
-        shard: [original-1, original-2, original-3, supplemental, synthetic, native]
+        shard: [original-1, original-2a, original-2b, original-3, supplemental, synthetic, native]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -384,7 +384,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Require exact-head proofs for all twelve shards
+      - name: Require exact-head proofs for all fourteen shards
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -481,7 +481,7 @@ jobs:
               const failureSteps = current.steps.filter(step => step.status === "completed" && step.conclusion === "failure");
               const prerequisites = ["SwiftLint", "Strict concurrency", "iOS tests", "watchOS tests", "SwiftPM smoke tests"];
               const shards = ["iphone", "ipad"].flatMap(family =>
-                ["original-1", "original-2", "original-3", "supplemental", "synthetic", "native"].map(
+                ["original-1", "original-2a", "original-2b", "original-3", "supplemental", "synthetic", "native"].map(
                   shard => `iOS UI journeys (${family}, ${shard})`,
                 ),
               );
@@ -491,7 +491,7 @@ jobs:
               const required = [...prerequisites, ...shards].map(jobNamed);
               const incomplete = required.some(job => !job || job.status !== "completed" || job.conclusion !== "success");
               const knownBad = required.some(job => job && job.status === "completed" && job.conclusion !== "success");
-              const proof = current.steps.find(step => step.name === "Require exact-head proofs for all twelve shards");
+              const proof = current.steps.find(step => step.name === "Require exact-head proofs for all fourteen shards");
               if (failureSteps.length > 0 || knownBad) {
                 outcome = "failure";
                 title = "Manual UI validation failed or is incomplete.";
