@@ -16,6 +16,11 @@ building, testing, or releasing the app.
 
 ### Developer Experience
 
+- Start manual full-CI UI shard workers and account-menu comparison once
+  `SwiftLint` and `Strict concurrency` pass instead of waiting for `iOS tests`,
+  `watchOS tests`, and `SwiftPM smoke tests`, while requiring all five quality
+  jobs and every UI shard in the final `Full iOS UI validation` gate.
+  ([#631](https://github.com/hemsoft-dev/codexbar-ios/issues/631))
 - Record the CodexBar 2.2.0 build 7 App Store release (December 24, 2026) and
   advance all fourteen Xcode configurations to development version 2.2.1 build
   8.

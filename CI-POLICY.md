@@ -164,10 +164,15 @@ current thresholds.
 Do not run the full CI gate for routine pull requests, including UI changes.
 After the intended release changes have merged, select a release-candidate
 branch or tag, record its resolved SHA, and dispatch the gate once. The dispatch
-first runs all five quality jobs. If they pass, independent manual workers
-run all twenty-nine journeys on iPhone and iPad. `Full iOS UI validation` passes only after both workers pass.
+starts all five quality jobs in parallel and releases the manual UI shard workers
+once `SwiftLint` and `Strict concurrency` succeed, so UI shards overlap with
+`iOS tests`, `watchOS tests`, and `SwiftPM smoke tests` instead of waiting on
+them. `Full iOS UI validation` waits for all five quality jobs and all UI shard
+workers, and passes only when every prerequisite quality job and every shard
+succeeds.
 A failed iPhone family does not suppress the iPad family or its retained failure
-artifacts. The account-menu comparison remains a separate manual-only mode.
+artifacts. The account-menu comparison remains a separate manual-only mode that
+likewise starts after `SwiftLint` and `Strict concurrency` pass.
 
 The release cannot proceed unless every job in that manual run passes for the
 exact candidate SHA. Any candidate change invalidates the result and requires a
@@ -286,8 +291,10 @@ Inspect all pages when more than 100 jobs or annotations exist. Compute job
 duration from each job's own start and completion timestamps, not the
 workflow's last update time. Confirm an ordinary PR run marks `Full iOS UI
 validation` skipped and spends no time in either UI destination. Confirm a
-manual `CI` run records `workflow_dispatch`, matches the reviewed SHA, and runs
-both destinations after all five quality jobs pass. The security-analysis and
+manual `CI` run records `workflow_dispatch`, matches the reviewed SHA, starts
+UI shard workers only after `SwiftLint` and `Strict concurrency` pass, and
+passes `Full iOS UI validation` only when all five quality jobs and all UI
+workers pass. The security-analysis and
 usage-history performance workflows must contain only `workflow_dispatch`.
 Keep failures and cancellations in the inventory when refreshing measurements.
 

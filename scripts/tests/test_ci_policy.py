@@ -84,20 +84,25 @@ class CITriggerPolicyTests(unittest.TestCase):
             "inputs.ui_validation_mode != 'automatic-cost' && success() }}\n",
             ui_job,
         )
-        for required_job in (
-            "swiftlint",
-            "strict-concurrency",
-            "ios-tests",
-            "watch-tests",
-            "smoke-tests",
-        ):
+        for required_job in ("swiftlint", "strict-concurrency"):
             self.assertIn(f"      - {required_job}\n", ui_job)
+        for parallel_job in ("ios-tests", "watch-tests", "smoke-tests"):
+            self.assertNotIn(f"      - {parallel_job}\n", ui_job)
         self.assertIn('python3 scripts/ui_release_shards.py run --family "${{ matrix.family }}"', ui_job)
         self.assertIn("family: [iphone, ipad]", ui_job)
         self.assertIn("fail-fast: false", ui_job)
         self.assertIn("retention-days: 14", ui_job)
         aggregate = job_block(self.workflow, "ios-ui-tests")
         self.assertIn("always() && github.event_name == 'workflow_dispatch'", aggregate)
+        for required_job in (
+            "swiftlint",
+            "strict-concurrency",
+            "ios-tests",
+            "watch-tests",
+            "smoke-tests",
+            "ios-ui-families",
+        ):
+            self.assertIn(f"      - {required_job}\n", aggregate)
         self.assertIn('if [[ "$UI_FAMILIES_RESULT" != success ]]', aggregate)
 
     def test_ui_runner_requires_all_selected_journeys(self) -> None:
