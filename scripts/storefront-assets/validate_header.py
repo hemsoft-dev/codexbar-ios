@@ -15,6 +15,7 @@ HEADER_WIDTH = 3840
 HEADER_HEIGHT = 1646
 SAFE_AREA = {"x": 1097, "y": 493, "width": 1646, "height": 661}
 MAX_OVERLAY_BAND_LUMINANCE = 0.18
+REPORT_LUMINANCE_TOLERANCE = 0.01
 
 
 class HeaderValidationError(ValueError):
@@ -30,12 +31,90 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def png_info(path):
+def _paeth(left, up, up_left):
+    pred = left + up - up_left
+    pa = abs(pred - left)
+    pb = abs(pred - up)
+    pc = abs(pred - up_left)
+    if pa <= pb and pa <= pc:
+        return left
+    if pb <= pc:
+        return up
+    return up_left
+
+
+def _decode_rgb8_overlay_luminance(width, height, compressed_idat):
+    """Decode a non-interlaced RGB8 PNG stream and measure top/bottom overlay-band luminance."""
+    raw = zlib.decompress(compressed_idat)
+    stride = width * 3
+    expected_len = height * (1 + stride)
+    require(len(raw) == expected_len, f"Unexpected decompressed PNG size: {len(raw)} != {expected_len}")
+
+    top_end = SAFE_AREA["y"]
+    bottom_start = SAFE_AREA["y"] + SAFE_AREA["height"]
+    prev = bytearray(stride)
+    top_sum = 0.0
+    top_count = 0
+    bottom_sum = 0.0
+    bottom_count = 0
+
+    for row in range(height):
+        offset = row * (1 + stride)
+        filt = raw[offset]
+        src = raw[offset + 1:offset + 1 + stride]
+        if filt == 0:
+            cur = bytearray(src)
+        elif filt == 1:
+            cur = bytearray(stride)
+            for idx in range(3):
+                cur[idx] = src[idx]
+            for idx in range(3, stride):
+                cur[idx] = (src[idx] + cur[idx - 3]) & 0xFF
+        elif filt == 2:
+            cur = bytearray((src[idx] + prev[idx]) & 0xFF for idx in range(stride))
+        elif filt == 3:
+            cur = bytearray(stride)
+            for idx in range(3):
+                cur[idx] = (src[idx] + (prev[idx] >> 1)) & 0xFF
+            for idx in range(3, stride):
+                cur[idx] = (src[idx] + ((cur[idx - 3] + prev[idx]) >> 1)) & 0xFF
+        elif filt == 4:
+            cur = bytearray(stride)
+            for idx in range(3):
+                cur[idx] = (src[idx] + _paeth(0, prev[idx], 0)) & 0xFF
+            for idx in range(3, stride):
+                cur[idx] = (src[idx] + _paeth(cur[idx - 3], prev[idx], prev[idx - 3])) & 0xFF
+        else:
+            raise HeaderValidationError(f"Unsupported PNG filter type: {filt}")
+
+        if row % 4 == 0 and (row < top_end or row >= bottom_start):
+            row_sum = 0.0
+            row_count = 0
+            for col in range(0, width, 8):
+                idx = col * 3
+                row_sum += (0.2126 * cur[idx] + 0.7152 * cur[idx + 1] + 0.0722 * cur[idx + 2]) / 255.0
+                row_count += 1
+            if row < top_end:
+                top_sum += row_sum
+                top_count += row_count
+            else:
+                bottom_sum += row_sum
+                bottom_count += row_count
+        prev = cur
+
+    require(top_count > 0 and bottom_count > 0, "Overlay luminance bands are empty")
+    return {
+        "top_band_mean": round(top_sum / top_count, 4),
+        "bottom_band_mean": round(bottom_sum / bottom_count, 4),
+    }
+
+
+def png_info(path, measure_overlay=False):
     data = path.read_bytes()
     require(data[:8] == b"\x89PNG\r\n\x1a\n", f"Not a PNG: {path}")
     offset = 8
     header = None
-    image_data = False
+    idat_chunks = []
     finished = False
     while offset < len(data):
         require(offset + 12 <= len(data), f"Truncated PNG chunk: {path}")
@@ -52,18 +131,23 @@ def png_info(path):
         elif kind == b"IHDR":
             raise HeaderValidationError(f"Duplicate PNG header: {path}")
         elif kind == b"IDAT":
-            image_data = True
+            idat_chunks.append(payload)
         elif kind == b"IEND":
             require(length == 0 and end + 4 == len(data), f"Unexpected trailing PNG data: {path}")
             finished = True
         elif kind == b"tRNS":
             raise HeaderValidationError(f"PNG transparency is forbidden: {path}")
         offset = end + 4
-    require(header is not None and image_data and finished, f"Incomplete PNG: {path}")
+    require(header is not None and idat_chunks and finished, f"Incomplete PNG: {path}")
     width, height, depth, color_type, compression, filtering, interlace = header
     require(depth == 8 and color_type == 2, f"Expected opaque RGB8 PNG: {path}")
     require(compression == 0 and filtering == 0 and interlace in (0, 1), f"Unsupported PNG encoding: {path}")
-    return {"width": width, "height": height, "bit_depth": depth, "color_type": "RGB8", "sha256": sha256(path)}
+    info = {"width": width, "height": height, "bit_depth": depth, "color_type": "RGB8", "sha256": sha256(path)}
+    if measure_overlay:
+        require(interlace == 0, f"Interlaced PNG is not supported for pixel verification: {path}")
+        require((width, height) == (HEADER_WIDTH, HEADER_HEIGHT), f"Header PNG dimensions differ: {width}x{height}")
+        info["measured_overlay_luminance"] = _decode_rgb8_overlay_luminance(width, height, b"".join(idat_chunks))
+    return info
 
 
 def validate_header_report(report, output_path, proof_path=None, tool_path=None):
@@ -76,7 +160,7 @@ def validate_header_report(report, output_path, proof_path=None, tool_path=None)
     if tool_path is not None:
         require(report.get("tool_sha256") == sha256(tool_path), "Header renderer hash differs from report")
 
-    image = png_info(output_path)
+    image = png_info(output_path, measure_overlay=True)
     require((image["width"], image["height"]) == (HEADER_WIDTH, HEADER_HEIGHT), "Header PNG dimensions differ")
     require(image["sha256"] == report.get("output_sha256"), "Header PNG hash differs from report")
 
@@ -100,11 +184,18 @@ def validate_header_report(report, output_path, proof_path=None, tool_path=None)
         require(safe_left < x_val < safe_right, f"Bar endpoint x escapes safe area: {endpoint}")
         require(y_val - height / 2 >= safe_top and y_val + height / 2 <= safe_bottom, f"Bar y escapes safe area: {endpoint}")
 
-    luminance = report.get("overlay_luminance", {})
+    measured = image["measured_overlay_luminance"]
+    reported = report.get("overlay_luminance", {})
     for field in ("top_band_mean", "bottom_band_mean"):
-        value = luminance.get(field)
-        require(isinstance(value, (int, float)) and math.isfinite(value), f"Missing luminance metric: {field}")
-        require(0 <= value <= MAX_OVERLAY_BAND_LUMINANCE, f"Overlay band too bright for Apple text overlays: {field}={value}")
+        measured_val = measured[field]
+        require(0 <= measured_val <= MAX_OVERLAY_BAND_LUMINANCE,
+                f"Overlay band too bright in PNG pixels for Apple text overlays: {field}={measured_val}")
+        reported_val = reported.get(field)
+        require(isinstance(reported_val, (int, float)) and math.isfinite(reported_val), f"Missing luminance metric: {field}")
+        require(0 <= reported_val <= MAX_OVERLAY_BAND_LUMINANCE,
+                f"Overlay band too bright in report for Apple text overlays: {field}={reported_val}")
+        require(abs(measured_val - reported_val) <= REPORT_LUMINANCE_TOLERANCE,
+                f"Reported {field}={reported_val} does not match PNG pixels {measured_val}")
 
     return image
 

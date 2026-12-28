@@ -20,10 +20,10 @@ def png_chunk(kind, payload):
     return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
 
 
-def png_bytes(width=3840, height=1646, color_type=2):
+def png_bytes(width=3840, height=1646, color_type=2, fill_byte=0x08):
     header = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
     channels = 4 if color_type == 6 else 3
-    row = b"\x00" + b"\x08" * (width * channels)
+    row = b"\x00" + bytes([fill_byte]) * (width * channels)
     payload = zlib.compress(row * height, level=1)
     return b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", payload) + png_chunk(b"IEND", b"")
 
@@ -51,7 +51,7 @@ class StorefrontHeaderValidationTests(unittest.TestCase):
                 {"name": "emerald", "x": 2150, "y": 823, "height": 100},
                 {"name": "amber", "x": 1680, "y": 1028, "height": 100},
             ],
-            "overlay_luminance": {"top_band_mean": 0.05, "bottom_band_mean": 0.05},
+            "overlay_luminance": {"top_band_mean": 0.0314, "bottom_band_mean": 0.0314},
             "tool_sha256": hashlib.sha256(self.tool.read_bytes()).hexdigest(),
             "output_sha256": hashlib.sha256(self.raw_png).hexdigest(),
             "proof_sha256": None,
@@ -88,6 +88,14 @@ class StorefrontHeaderValidationTests(unittest.TestCase):
         report = copy.deepcopy(self.report)
         report["overlay_luminance"]["bottom_band_mean"] = 0.42
         with self.assertRaisesRegex(VALIDATION.HeaderValidationError, "too bright"):
+            VALIDATION.validate_header_report(report, self.output, tool_path=self.tool)
+
+    def test_bright_png_pixels_are_rejected_even_if_report_claims_dark(self):
+        bright = png_bytes(fill_byte=0xD0)
+        self.output.write_bytes(bright)
+        report = copy.deepcopy(self.report)
+        report["output_sha256"] = hashlib.sha256(bright).hexdigest()
+        with self.assertRaisesRegex(VALIDATION.HeaderValidationError, "too bright in PNG pixels"):
             VALIDATION.validate_header_report(report, self.output, tool_path=self.tool)
 
     def test_tool_hash_mismatch_is_rejected(self):
