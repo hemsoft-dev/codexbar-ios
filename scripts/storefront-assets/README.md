@@ -125,3 +125,26 @@ The three Pro purchase review screenshots belong in a separate review folder.
 They must show actual localized values returned by the local StoreKit test
 configuration. These public compositions are not purchase review screenshots
 and do not establish live App Store Connect product availability.
+
+## Product Page Header (21:9, iOS 27+)
+
+`render-header.swift` deterministically renders CodexBar's `3840 x 1646` (21:9)
+opaque RGB8 Product Page Header ("Three Glowing Bars", zero text, zero alpha)
+aligned to Apple's `1646 x 661` Art Safe Area (`x: 1097, y: 493`) with
+low-luminance top and bottom bands for iOS 27 overlays. Search Results stays on
+the three-portrait screenshot strip. Upload the approved header through App
+Store Connect's decoupled Asset Library without modifying an active app version
+submission.
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer xcrun swift \
+  scripts/storefront-assets/render-header.swift \
+  --output /tmp/codexbar-644-header/codexbar-header-21x9.png \
+  --proof /tmp/codexbar-644-header/codexbar-header-21x9-proof.png \
+  --report /tmp/codexbar-644-header/header-report.json
+
+python3 scripts/storefront-assets/validate_header.py \
+  --output /tmp/codexbar-644-header/codexbar-header-21x9.png \
+  --proof /tmp/codexbar-644-header/codexbar-header-21x9-proof.png \
+  --report /tmp/codexbar-644-header/header-report.json
+```
