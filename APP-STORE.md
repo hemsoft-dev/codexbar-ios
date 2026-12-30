@@ -2,15 +2,30 @@
 
 This document tracks the work required to ship CodexBar for iOS and iPadOS through TestFlight and App Store review.
 
-Status last reviewed: December 28, 2026
+Status last reviewed: December 30, 2026
+
+## CodexBar 2.2.2 development
+
+Reconciled December 30, 2026 under
+[#647](https://github.com/hemsoft-dev/codexbar-ios/issues/647).
+
+| Item | Value | Evidence |
+| --- | --- | --- |
+| Live version | 2.2.1 build 8, released December 30, 2026 (1:25 PM EST / `READY_FOR_SALE`, `MANUAL`) | App Store Connect `POST /v1/appStoreVersionReleaseRequests` and readback GET on December 30, 2026 confirmed `486d280c-16d5-4e82-816e-b46288a5d70a` (`2.2.1`) in `READY_FOR_SALE` / `READY_FOR_DISTRIBUTION` |
+| Live source | `c6f63d7deca11f4020528ec84ac123b0293a7cdb`, tags `v2.2.1-build8` and `v2.2.1-build8-rc1` | [Qualification, archive, and submission (2.2.1)](#qualification-archive-and-submission-221) |
+| Staged creative asset | `21:9` Product Page Header (`3840 x 1646`, Three Glowing Bars) uploaded to Asset Library (`8cc00019-4952-8623-802a-464beb9dbcb1`, `CREATIVE_ASSETS`, `PREPARE_FOR_SUBMISSION`) | [#644](https://github.com/hemsoft-dev/codexbar-ios/issues/644) / [#646](https://github.com/hemsoft-dev/codexbar-ios/pull/646); ready for App Store Connect Preview check and independent Asset Library submission |
+| Development source | 2.2.2 build 9 (`Unreleased`), all fourteen project configurations | `CodexBarIOS.xcodeproj/project.pbxproj`, [2.2.2 changelog](CHANGELOG.md#222---unreleased) |
+| Local release notes | Retained at shipped 2.2.1 copy until 2.2.2 customer-visible changes are drafted | [release_notes.txt](fastlane/metadata/en-US/release_notes.txt) |
 
 ## CodexBar 2.2.1 release preparation
 
-Prepared December 27, 2026 and submitted for App Review on December 28, 2026
-under [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (expanded
-from **Upload** to **Submit** mode after Franz approved the refreshed storefront
-contact sheet, metadata, and submission of `2.2.1` build `8` with manual
-release).
+Prepared December 27, 2026, submitted for App Review on December 28, 2026
+under [#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639), approved
+by Apple App Review (`284acfcf-754e-4c7b-9024-cc1ad7f61096`), and manually
+released to the App Store on December 30, 2026 (1:25 PM EST, `READY_FOR_SALE`,
+tagged `v2.2.1-build8`,
+[#647](https://github.com/hemsoft-dev/codexbar-ios/issues/647)). The submission
+records below are retained history.
 
 ### Boundary (2.2.1)
 
@@ -337,16 +352,15 @@ The existing [October 23 readback](https://github.com/hemsoft-dev/codexbar-ios/i
 records public 2.0.0 distribution at 11:56:39 AM EDT. This update reconciles
 those records. A separate November 15 public-page observation is recorded
 below; no fresh App Store Connect observation was performed.
-As of December 27, 2026, **2.2.0 build 7** (`v2.2.0-build7`, `302ead9f`) is
-live on the App Store (released December 24, 2026 at 4:04 PM EST, Free,
-`READY_FOR_SALE`, verified via Apple's public lookup and read-only App Store
-Connect GET; [#634](https://github.com/hemsoft-dev/codexbar-ios/issues/634)).
-Version **2.2.1 build 8** (`v2.2.1-build8-rc1`, `c6f63d7d`) was submitted for
-App Review on December 28, 2026 (`WAITING_FOR_REVIEW`, manual release) under
-[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) (dated
-December 28, 2026 in [CHANGELOG.md](CHANGELOG.md#221---2026-12-28)).
-The earlier 2.0 launch sequence and 2.1.0 preparation notes below are retained
-history.
+As of December 30, 2026, **2.2.1 build 8** (`v2.2.1-build8`, `c6f63d7d`) is
+live on the App Store (released December 30, 2026 at 1:25 PM EST, Free,
+`READY_FOR_SALE`, verified via App Store Connect readback;
+[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639),
+[#647](https://github.com/hemsoft-dev/codexbar-ios/issues/647),
+[CHANGELOG.md](CHANGELOG.md#221---2026-12-28)). Development source on `main` is
+**2.2.2 build 9 (`Unreleased`)** across all fourteen project configurations.
+The earlier 2.0 launch sequence, 2.1.0, and 2.2.0 preparation notes below are
+retained history.
 
 Historical [2.1.0 preparation](https://github.com/hemsoft-dev/codexbar-ios/issues/568)
 used 2.1.0 build 6 across all fourteen project configurations for the merged

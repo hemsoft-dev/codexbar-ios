@@ -4,15 +4,28 @@ Notable changes to CodexBar are documented here. Entries describe shipped app
 behavior; development-only changes are listed separately when they affect
 building, testing, or releasing the app.
 
+## 2.2.2 - Unreleased
+
+### Developer Experience
+
+- Record the CodexBar 2.2.1 build 8 App Store release (December 30, 2026), log
+  the Asset Library `21:9` Product Page Header upload, and advance all fourteen
+  Xcode configurations to development version 2.2.2 build 9.
+  ([#647](https://github.com/hemsoft-dev/codexbar-ios/issues/647))
+
 ## 2.2.1 - 2026-12-28
 
-Build 8 (`v2.2.1-build8-rc1`, `c6f63d7d`) was submitted for App Review on
-December 28, 2026 (12:24 PM EST / `2026-12-28T17:24:42.936Z`,
-`WAITING_FOR_REVIEW`, manual release) together with the refreshed App Store
-copy, metadata, and 18-image storefront gallery
+Build 8 (`v2.2.1-build8`, same commit as `v2.2.1-build8-rc1`, `c6f63d7d`) was
+submitted for App Review on December 28, 2026 (12:24 PM EST /
+`2026-12-28T17:24:42.936Z`, manual release) together with the refreshed App
+Store copy, metadata, and 18-image storefront gallery
 ([#641](https://github.com/hemsoft-dev/codexbar-ios/issues/641) /
-[#642](https://github.com/hemsoft-dev/codexbar-ios/pull/642)). Tracked in
-[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639) and
+[#642](https://github.com/hemsoft-dev/codexbar-ios/pull/642)), approved by Apple
+App Review, and released to the App Store on December 30, 2026 (1:25 PM EST,
+Free, `READY_FOR_SALE`, verified via App Store Connect readback). The heading
+date is the submission date; distribution is tracked in
+[#639](https://github.com/hemsoft-dev/codexbar-ios/issues/639),
+[#647](https://github.com/hemsoft-dev/codexbar-ios/issues/647), and
 [APP-STORE.md](APP-STORE.md#codexbar-221-release-preparation).
 
 ### Fixed
